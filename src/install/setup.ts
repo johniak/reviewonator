@@ -123,11 +123,12 @@ export async function runSetup(options: SetupOptions, context: SetupContext): Pr
   }
 
   const config: InstallConfig = {
-    version: 1,
+    version: 2,
     targets,
     skillRoots: Object.fromEntries(targets.map((target) => [target, skillRoots[target]])),
     languages,
     ...(mode ? { mode } : {}),
+    ...(existing?.watch ? { watch: existing.watch } : {}),
   };
   await writeConfig(config, env);
   context.log(`GitHub comment language: ${languages.comments}`);

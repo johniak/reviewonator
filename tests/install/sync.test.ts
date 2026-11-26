@@ -172,7 +172,7 @@ describe("syncSkills", () => {
 
     expect(result).toEqual({ updated: ["claude"], migrated: true, warnings: [] });
     expect(await readConfig(fixture.env)).toEqual({
-      version: 1,
+      version: 2,
       targets: ["claude"],
       skillRoots: { claude: fixture.claudeRoot },
       languages: germanFrench,

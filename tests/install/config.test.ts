@@ -32,7 +32,7 @@ describe("install config", () => {
     const env = { REVIEWONATOR_CONFIG_DIR: directory };
 
     await writeConfig({ ...config, mode: "early" }, env);
-    expect(await readConfig(env)).toEqual({ ...config, mode: "early" });
+    expect(await readConfig(env)).toEqual({ ...config, version: 2, mode: "early" });
 
     await writeFile(configPath(env), JSON.stringify(config));
     expect((await readConfig(env))?.mode).toBeUndefined();
@@ -88,7 +88,7 @@ describe("install config", () => {
 
     await writeConfig(config, env);
 
-    expect(await readConfig(env)).toEqual(config);
+    expect(await readConfig(env)).toEqual({ ...config, version: 2 });
     expect((await stat(configPath(env))).mode & 0o777).toBe(0o600);
     await removeConfig(env);
     expect(await readConfig(env)).toBeNull();

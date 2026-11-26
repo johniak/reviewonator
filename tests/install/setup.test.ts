@@ -4,9 +4,10 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readConfig, type InstallConfig } from "../../src/install/config";
+import { readConfig, writeConfig, type InstallConfig } from "../../src/install/config";
 import type { Prompter } from "../../src/install/prompt";
 import { runSetup, type SetupContext } from "../../src/install/setup";
+import { parseWatchConfig } from "../../src/watch/config";
 import { readSkillMarker, type SkillFile } from "../../src/install/skill";
 
 const files: SkillFile[] = [
@@ -91,7 +92,7 @@ describe("reviewonator setup", () => {
       MODE_PROMPT,
     ]);
     expect(await readConfig(fixture.env)).toEqual({
-      version: 1,
+      version: 2,
       targets: ["claude", "codex"],
       skillRoots: { claude: fixture.claudeRoot, codex: fixture.codexRoot },
       languages: { comments: "German", reviewerNotes: "French" },
@@ -117,6 +118,19 @@ describe("reviewonator setup", () => {
 
     expect(await readFile(join(fixture.claudeRoot, "reviewonator", "references", "review-schema.md"), "utf8")).toBe("# Schema\n");
     expect(await skillText(fixture.codexRoot)).toContain(languagesIn("German", "French"));
+  });
+
+  it("keeps an existing watch block through setup and --reconfigure", async () => {
+    const fixture = await setupFixture();
+    const existing = await existingConfig(fixture);
+    const watch = parseWatchConfig({ pollMinutes: 7, repositories: { "a/b": { rules: [{ name: "Mine", match: { requested: "me" } }] } } });
+    await writeConfig({ ...existing, watch }, fixture.env);
+
+    await runSetup({}, fixture.context(new ScriptedPrompter(), false));
+    expect((await readConfig(fixture.env))?.watch).toEqual(watch);
+
+    await runSetup({ reconfigure: true }, fixture.context(new ScriptedPrompter(["", "", "", ""])));
+    expect((await readConfig(fixture.env))?.watch).toEqual(watch);
   });
 
   it("reconfigure prompts with the current values as defaults", async () => {
@@ -289,7 +303,7 @@ describe("reviewonator setup", () => {
     await runSetup({}, fixture.context(new ScriptedPrompter(), false));
 
     expect(await readConfig(fixture.env)).toEqual({
-      version: 1,
+      version: 2,
       targets: ["claude"],
       skillRoots: { claude: fixture.claudeRoot },
       languages: { comments: "German", reviewerNotes: "French" },
