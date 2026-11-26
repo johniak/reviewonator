@@ -132,6 +132,32 @@ describe("groupByRules", () => {
     expect(result.ungrouped).toEqual([]);
   });
 
+  it("ignores draft and bot pull requests with an ignore that does not mention them", () => {
+    const repo = watch({ ignore: [{ base: "^staging$", head: "^develop$" }], rules: [rule("All", { bots: true, draft: true })] });
+    const result = groupByRules([pr({ baseRef: "staging", headRef: "develop", isDraft: true }), pr({ number: 2, baseRef: "staging", headRef: "develop", authorIsBot: true })], repo, viewer);
+    expect(result.groups[0]!.items).toEqual([]);
+    expect(result.ungrouped).toEqual([]);
+  });
+
+  it("still applies an explicit bots or draft value in ignore", () => {
+    const repo = watch({ ignore: [{ head: "^develop$", bots: false }], rules: [] });
+    const bot = pr({ headRef: "develop", authorIsBot: true });
+    expect(groupByRules([bot], repo, viewer).ungrouped).toEqual([bot]);
+  });
+
+  it("lets except exclude a bot pull request when the rule match includes bots", () => {
+    const repo = watch({ rules: [rule("Bots", { bots: true }, { except: { head: "^(develop|staging)" } })] });
+    const result = groupByRules([pr({ headRef: "develop", authorIsBot: true })], repo, viewer);
+    expect(result.groups[0]!.items).toEqual([]);
+  });
+
+  it("keeps draft pull requests out of ungrouped but bot ones in", () => {
+    const repo = watch({ rules: [] });
+    const bot = pr({ number: 2, authorIsBot: true });
+    const result = groupByRules([pr({ isDraft: true }), bot], repo, viewer);
+    expect(result.ungrouped).toEqual([bot]);
+  });
+
   it("removes a match with except", () => {
     const repo = watch({ rules: [rule("Base", { base: "^develop$" }, { except: { labels: ["wip"] } })] });
     const result = groupByRules([pr({ number: 1 }), pr({ number: 2, labels: ["wip"] })], repo, viewer);
@@ -175,7 +201,9 @@ describe("groupByRules", () => {
       const release = pr({ number: 1, baseRef: "staging", headRef: "develop" });
       const hotfix = pr({ number: 2, baseRef: "master", headRef: "feature/fix" });
       const promotion = pr({ number: 3, baseRef: "master", headRef: "staging" });
-      const result = groupByRules([release, hotfix, promotion], hope, viewer);
+      const draftRelease = pr({ number: 4, baseRef: "staging", headRef: "develop", isDraft: true });
+      const botRelease = pr({ number: 5, baseRef: "staging", headRef: "develop", authorIsBot: true });
+      const result = groupByRules([release, hotfix, promotion, draftRelease, botRelease], hope, viewer);
       expect(result.groups.map((group) => [group.rule.name, group.items.map((item) => item.number)])).toEqual([
         ["Hotfix on master", [2]],
         ["Awaiting your review", []],

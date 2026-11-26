@@ -3,9 +3,13 @@ import type { Viewer, WatchedPullRequest } from "./pull-request";
 
 export type RuleGroups = { rule: Rule; items: WatchedPullRequest[] }[];
 
-export function matchesFilter(pr: WatchedPullRequest, filter: Filter, viewer: Viewer): boolean {
-  if (pr.authorIsBot && !filter.bots) return false;
-  if (pr.isDraft && !filter.draft) return false;
+/**
+ * A rule's `match` excludes bots and drafts unless the filter says otherwise. Used as `ignore` or
+ * `except` (`exclusion: true`), an unset `bots` or `draft` does not constrain anything.
+ */
+export function matchesFilter(pr: WatchedPullRequest, filter: Filter, viewer: Viewer, options: { exclusion?: boolean } = {}): boolean {
+  if (pr.authorIsBot && !(filter.bots ?? options.exclusion)) return false;
+  if (pr.isDraft && !(filter.draft ?? options.exclusion)) return false;
   if (!matchesRequested(pr, filter.requested, viewer)) return false;
   if (filter.base !== undefined && !new RegExp(filter.base).test(pr.baseRef)) return false;
   if (filter.head !== undefined && !new RegExp(filter.head).test(pr.headRef)) return false;
@@ -37,12 +41,12 @@ export function groupByRules(
   const ungrouped: WatchedPullRequest[] = [];
   for (const pr of prs) {
     if (sameLogin(pr.author, viewer.login)) continue;
-    if (repo.ignore.some((filter) => matchesFilter(pr, filter, viewer))) continue;
+    if (repo.ignore.some((filter) => matchesFilter(pr, filter, viewer, { exclusion: true }))) continue;
     const group = groups.find(
-      ({ rule }) => matchesFilter(pr, rule.match, viewer) && !(rule.except && matchesFilter(pr, rule.except, viewer)) && !isDone(pr, rule.doneWhen),
+      ({ rule }) => matchesFilter(pr, rule.match, viewer) && !(rule.except && matchesFilter(pr, rule.except, viewer, { exclusion: true })) && !isDone(pr, rule.doneWhen),
     );
     if (group) group.items.push(pr);
-    else ungrouped.push(pr);
+    else if (!pr.isDraft) ungrouped.push(pr);
   }
   return { groups, ungrouped };
 }
