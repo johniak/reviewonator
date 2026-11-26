@@ -3,6 +3,11 @@ set -eu
 
 FIXTURE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
+if [ "${REVIEWONATOR_TEST_GH_FAIL:-}" = "1" ]; then
+  printf '%s\n' "gh: simulated failure" >&2
+  exit 1
+fi
+
 case "$1" in
   --version)
     printf '%s\n' "gh version fixture"
@@ -21,11 +26,21 @@ case "$1" in
       diff)
         cat "$FIXTURE_DIR/pr.patch"
         ;;
+      list) cat "$FIXTURE_DIR/watch/merged.json" ;;
       *) exit 2 ;;
     esac
     ;;
   api)
     case " $* " in
+      *"ReviewonatorOpenPullRequests"*"cursor=CURSOR1"*) cat "$FIXTURE_DIR/watch/graphql-page2.json" ;;
+      *"ReviewonatorOpenPullRequests"*) cat "$FIXTURE_DIR/watch/graphql-page1.json" ;;
+      *" user/teams"*) cat "$FIXTURE_DIR/watch/teams.json" ;;
+      *" user "*) cat "$FIXTURE_DIR/watch/user.json" ;;
+      *"/pulls/7/comments"*) cat "$FIXTURE_DIR/watch/pull-comments.json" ;;
+      *"/compare/aaa...bbb"*) cat "$FIXTURE_DIR/watch/compare.json" ;;
+      *"repos/acme/widgets/branches"*) cat "$FIXTURE_DIR/watch/branches.json" ;;
+      *"repos/acme/widgets/labels"*) cat "$FIXTURE_DIR/watch/labels.json" ;;
+      *" repos/acme/widgets "*) cat "$FIXTURE_DIR/watch/repo.json" ;;
       *" --method POST "*"/pulls/42/reviews"*)
         if [ -n "${REVIEWONATOR_PUBLISH_CAPTURE:-}" ]; then
           cat > "$REVIEWONATOR_PUBLISH_CAPTURE"
