@@ -204,7 +204,7 @@ It also keeps the pull requests found at the first check. Deleting the file rese
 A ready review agent stays in the skill's `wait` loop until the user publishes or cancels. Meanwhile it blocks a manual `/rr` of that pull request and `reviewonator update`, and every `wait` that ends at the Bash tool's time limit costs a model turn. So:
 
 - **Limit:** only reviews in progress count toward `maxConcurrentReviews`. A ready review does not.
-- **Touched:** the session records the first time the user does something in it. That means a decision, an edit, their own comment, a message to the AI, a private thread, a dismissal, or a send. The watcher reads this through the agent API with the session token from the live state file.
+- **Touched:** the session records the first time the page loads the session, and the first time the user does anything the server sees: a comment, an edit, a deletion, a viewed file, or a send. Include and reject decisions live only in the browser until a send, so opening the page already counts as touching the review. The watcher reads this through a new agent status endpoint with the session token from the live state file, so the watcher itself never counts as opening the page.
 - **Head moves:**
   - If the user has not touched the review, the watcher cancels the session through the same cancel the page uses. The agent's `wait` returns `cancelled` and the agent ends. A new automatic review starts for the new head after the debounce, if the group allows it.
   - If the user has touched it, the session stays. The watcher tells the session the new head, and the page shows a notice that new commits arrived after this review, so publishing will fail as stale.
@@ -262,7 +262,7 @@ Example for hope, reproducing today's `my-reviews`:
 
 These are assumptions about Claude Code 2.1.332 and macOS that the plan must check first:
 
-1. A skill can start `reviewonator watch --events` under the Monitor tool, and the session wakes only when the binary prints a line.
+1. A skill can start `reviewonator watch --events` under the Monitor tool, and the session wakes only when the binary prints a line. The Monitor tool's own description says each monitor expires after at most 30 minutes and must be re-armed. Re-arming costs one model turn per 30 quiet minutes, so the skill re-arms it on expiry, and the binary keeps its state across restarts.
 2. A background subagent can follow the whole `reviewonator` skill for hours: it starts Reviewonator in the background and runs `wait`/`respond` rounds. Meanwhile the watching session keeps monitoring and can spawn more agents.
 3. Which permission rules a review agent actually needs, measured on a real automatic review of a test pull request.
 4. A subagent waiting in `wait` with the longest Bash timeout takes a model turn at most once per timeout.
