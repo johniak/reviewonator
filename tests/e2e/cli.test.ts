@@ -260,13 +260,41 @@ describe("Reviewonator CLI end-to-end", () => {
         text: expect.stringMatching(/^Automatic reviews are off until these Claude Code permissions are allowed: Bash\(gh --version:\*\), .*\. Run reviewonator watch setup\.$/),
       });
       const lock = join(directory, "watch", "watch.lock");
-      expect(await readFile(lock, "utf8")).toBe(`${child.pid}\n`);
+      expect(JSON.parse(await readFile(lock, "utf8"))).toMatchObject({ pid: child.pid });
+
+      const second = await run("bun", ["src/cli.ts", "watch", "--events"], { cwd: process.cwd(), env: { ...env, PATH: `${bin}${delimiter}${env.PATH}` } })
+        .then(() => null, (error: { code: number; stderr: string }) => error);
+      expect(second?.code).toBe(1);
+      expect(second?.stderr).toBe(`Another reviewonator watch is running (pid ${child.pid}). If it is not, delete ${lock}.\n`);
 
       child.kill("SIGTERM");
       expect(await exit).toBe(0);
       await expect(readFile(lock, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
       expect(await readFile(captured, "utf8")).toBe("");
       expect(stderr).toBe("");
+    }, 30_000);
+
+    it("exits and removes its lock soon after a stop, even while gh hangs", async () => {
+      const env = await watchEnv({ REVIEWONATOR_TEST_PLATFORM: "darwin", REVIEWONATOR_TEST_GH_SLOW_USER: "1" });
+      await writeFile(join(env.REVIEWONATOR_CONFIG_DIR!, "config.json"), JSON.stringify({
+        version: 2, targets: ["claude"], skillRoots: {}, languages: { comments: "English", reviewerNotes: "English" },
+        watch: { repositories: { "acme/widgets": { rules: [], resurface: { notify: "none" } } } },
+      }));
+      const lock = join(env.REVIEWONATOR_STATE_DIR!, "watch", "watch.lock");
+      const child = spawn("bun", ["src/cli.ts", "watch"], { cwd: process.cwd(), env, stdio: ["ignore", "pipe", "pipe"] });
+      activeChildren.add(child);
+      const exit = waitForExit(child);
+      // The first check is stuck reading the viewer once the lock is taken.
+      for (let attempt = 0; attempt < 100 && !(await readFile(lock, "utf8").catch(() => "")).includes(String(child.pid)); attempt += 1) {
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      expect(JSON.parse(await readFile(lock, "utf8"))).toMatchObject({ pid: child.pid });
+
+      const stopped = Date.now();
+      child.kill("SIGTERM");
+      expect(await exit).toBe(0);
+      expect(Date.now() - stopped).toBeLessThan(8_000);
+      await expect(readFile(lock, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     }, 30_000);
 
     it("reports a failed automatic review into its record", async () => {

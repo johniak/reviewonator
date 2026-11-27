@@ -19,6 +19,7 @@ import { runUninstall } from "./install/uninstall";
 import { readConfig } from "./install/config";
 import { buildInbox, renderInbox } from "./watch/inbox";
 import { WatchGitHub } from "./watch/github";
+import { bootTime, releaseWatchLock } from "./watch/lock";
 import { reportFailedReview, runWatch, WATCH_NEEDS_MACOS } from "./watch/watcher";
 import type { WatchConfig } from "./watch/config";
 import { GhReleaseSource } from "./update/releases";
@@ -301,8 +302,11 @@ async function watch(events: boolean): Promise<void> {
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => {
       stop.abort();
-      // A check stuck in gh must not keep a stopped watcher alive; the next watcher takes over a dead pid's lock.
-      setTimeout(() => process.exit(), 5_000).unref();
+      // A check stuck in gh must not keep a stopped watcher alive.
+      setTimeout(() => {
+        releaseWatchLock(process.env);
+        process.exit();
+      }, 5_000).unref();
     });
   }
   await runWatch({
@@ -316,6 +320,7 @@ async function watch(events: boolean): Promise<void> {
     log: (line) => process.stderr.write(`${line}\n`),
     fetch,
     config,
+    bootTime: bootTime(),
   }, { events, signal: stop.signal });
   // A dialog still on screen must not keep a stopped watcher running.
   process.exit();

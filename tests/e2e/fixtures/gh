@@ -38,6 +38,10 @@ case "$1" in
     ;;
   api)
     case " $* " in
+      *"ReviewonatorOpenPullRequests"*"name=gone"*)
+        printf '%s\n' "GraphQL: Could not resolve to a Repository with the name 'acme/gone'. (repository)" >&2
+        exit 1
+        ;;
       *"ReviewonatorOpenPullRequests"*"cursor=CURSOR1"*)
         if [ "${REVIEWONATOR_TEST_GH_FAIL_PAGE2:-}" = "1" ]; then
           printf '%s\n%s\n' "gh: API rate limit exceeded (HTTP 403)" "Try again later." >&2
@@ -47,6 +51,10 @@ case "$1" in
         ;;
       *"ReviewonatorOpenPullRequests"*) cat "$FIXTURE_DIR/watch/graphql-page1.json" ;;
       *" user/teams"*)
+        if [ "${REVIEWONATOR_TEST_GH_TEAMS_RATE_LIMITED:-}" = "1" ]; then
+          printf '%s\n' "gh: API rate limit exceeded for user ID 1. (HTTP 403)" >&2
+          exit 1
+        fi
         if [ "${REVIEWONATOR_TEST_GH_TEAMS_FORBIDDEN:-}" = "1" ]; then
           printf '%s\n' "gh: Resource not accessible by integration (HTTP 403)" >&2
           exit 1
@@ -54,6 +62,7 @@ case "$1" in
         cat "$FIXTURE_DIR/watch/teams.json"
         ;;
       *" user "*)
+        if [ "${REVIEWONATOR_TEST_GH_SLOW_USER:-}" = "1" ]; then exec sleep 30; fi
         if [ "${REVIEWONATOR_TEST_GH_USER_MALFORMED:-}" = "1" ]; then printf '%s\n' '{"nope":1}'; exit 0; fi
         cat "$FIXTURE_DIR/watch/user.json"
         ;;

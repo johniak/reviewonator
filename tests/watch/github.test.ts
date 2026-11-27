@@ -15,7 +15,7 @@ beforeEach(() => {
 
 afterEach(() => {
   process.env.PATH = originalPath;
-  for (const name of ["FAIL", "TEAMS_FORBIDDEN", "COMPARE_MISSING", "USER_MALFORMED"]) {
+  for (const name of ["FAIL", "TEAMS_FORBIDDEN", "TEAMS_RATE_LIMITED", "COMPARE_MISSING", "USER_MALFORMED"]) {
     delete process.env[`REVIEWONATOR_TEST_GH_${name}`];
   }
 });
@@ -101,6 +101,12 @@ describe("WatchGitHub", () => {
   it("returns no teams and flags it when the token cannot read them", async () => {
     process.env.REVIEWONATOR_TEST_GH_TEAMS_FORBIDDEN = "1";
     expect(await github().viewer()).toEqual({ login: "me", teams: [], teamsUnavailable: true });
+  });
+
+  it("fails, rather than dropping teams, when the teams call is rate limited", async () => {
+    // A rate limit is also HTTP 403, but it passes; reading it as missing access would drop team requests for one check.
+    process.env.REVIEWONATOR_TEST_GH_TEAMS_RATE_LIMITED = "1";
+    await expect(github().viewer()).rejects.toThrow(new GitHubUnavailableError("gh api failed: gh: API rate limit exceeded for user ID 1. (HTTP 403)"));
   });
 
   it("treats a baseline commit that no longer exists as no changed files", async () => {

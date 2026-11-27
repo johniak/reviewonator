@@ -10,7 +10,7 @@ import { repositoryWatch, type GroupSettings, type WatchConfig } from "./config"
 import { showFailedDialog, showGroupDialog, showReadyDialog, type DialogChoice } from "./dialog";
 import { GitHubUnavailableError, type WatchGitHub } from "./github";
 import { buildInbox, type Inbox, type InboxItem } from "./inbox";
-import { isAlive, takeWatchLock } from "./lock";
+import { isRunning, releaseWatchLock, takeWatchLock } from "./lock";
 import { missingAllowRules, requiredAllowRules } from "./permissions";
 import type { Viewer, WatchedPullRequest } from "./pull-request";
 import { listReviewRecords, readReviewRecord, writeReviewRecord, type ReviewRecord, type ReviewRecordStatus } from "./records";
@@ -21,6 +21,8 @@ export const WATCH_NEEDS_MACOS = "reviewonator watch needs macOS and Claude Code
 const TEAMS_UNAVAILABLE = "Team review requests are not shown: gh cannot read your teams. Run gh auth refresh -s read:org.";
 const MINUTE = 60_000;
 const SESSION_TIMEOUT_MS = 1_000;
+/** After this many checks in a row that cannot read a repository, the watcher says so. */
+const UNREADABLE_NOTICE_CHECKS = 3;
 /** The records whose live session the watcher follows. */
 const FOLLOWED: ReviewRecordStatus[] = ["queued", "started", "ready", "failed"];
 
@@ -35,6 +37,8 @@ export type WatchDeps = {
   log: (line: string) => void;
   fetch: typeof fetch;
   config: InstallConfig;
+  /** When the machine booted, in milliseconds since the epoch: a process recorded before it has ended. */
+  bootTime: number;
 };
 
 /**
@@ -47,9 +51,9 @@ export async function runWatch(deps: WatchDeps, options: WatchOptions = {}): Pro
   if (deps.platform !== "darwin" || !deps.config.targets.includes("claude")) throw new Error(WATCH_NEEDS_MACOS);
   const watch = deps.config.watch;
   if (!watch || Object.keys(watch.repositories).length === 0) throw new Error("No repository to watch. Run reviewonator watch setup.");
-  const release = await takeWatchLock(deps.env);
+  await takeWatchLock(deps.env, deps.now(), deps.bootTime);
   try {
-    const watcher = new Watcher(deps, watch, options.events === true);
+    const watcher = new Watcher(deps, watch, options.events === true, options.signal);
     await watcher.checkPermissions();
     while (!options.signal?.aborted) {
       await watcher.check();
@@ -58,7 +62,7 @@ export async function runWatch(deps: WatchDeps, options: WatchOptions = {}): Pro
     }
     if (options.once) await watcher.settled();
   } finally {
-    await release();
+    releaseWatchLock(deps.env);
   }
 }
 
@@ -84,7 +88,12 @@ class Watcher {
   /** Checks and dialog answers take turns, so an answer never interleaves with a check's writes. */
   private turn: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly deps: WatchDeps, private readonly watch: WatchConfig, private readonly events: boolean) {
+  constructor(
+    private readonly deps: WatchDeps,
+    private readonly watch: WatchConfig,
+    private readonly events: boolean,
+    private readonly signal: AbortSignal | undefined,
+  ) {
     this.reviewsAllowed = events;
   }
 
@@ -114,25 +123,38 @@ class Watcher {
   private async checkNow(): Promise<void> {
     const { env, log } = this.deps;
     const github = forOneCheck(this.deps.github);
-    const inboxes: Inbox[] = [];
-    const openPrUrls = new Set<string>();
     let viewer: Viewer;
     try {
       viewer = await github.viewer();
-      for (const repo of Object.keys(this.watch.repositories)) {
-        inboxes.push(await buildInbox(repo, { github, config: this.watch, env }));
-        for (const pull of await github.openPullRequests(repo, viewer.login)) openPrUrls.add(pull.url);
-      }
     } catch (error) {
       if (!(error instanceof GitHubUnavailableError)) throw error;
-      // Planning on what was read so far would take the unread pull requests for closed ones.
-      log(`GitHub is not reachable: ${oneLine(error.message)}`);
+      // Without the viewer no repository can be grouped, and planning would forget every listed pull request.
+      log(`GitHub is not reachable: ${firstLine(error.message)}`);
       return;
+    }
+    const inboxes: Inbox[] = [];
+    const openPrUrls = new Set<string>();
+    /** Repository → the first line of why it could not be read. */
+    const unreadable = new Map<string, string>();
+    for (const repo of Object.keys(this.watch.repositories)) {
+      try {
+        const inbox = await buildInbox(repo, { github, config: this.watch, env });
+        const pulls = await github.openPullRequests(repo, viewer.login);
+        inboxes.push(inbox);
+        for (const pull of pulls) openPrUrls.add(pull.url);
+      } catch (error) {
+        if (!(error instanceof GitHubUnavailableError)) throw error;
+        // Planning on what was read of it would take its unread pull requests for closed ones, so the repository waits.
+        unreadable.set(repo, firstLine(error.message));
+        log(`GitHub is not reachable for ${repo}: ${firstLine(error.message)}`);
+      }
     }
 
     const [state, records] = await Promise.all([loadWatchState(env), listReviewRecords(env)]);
-    const sessions = await this.readSessions(records, inboxes);
-    const { held } = sessions;
+    // The reviews of an unreadable repository are held like an unanswered session: its state entry is not planned either.
+    const withheld = records.filter((record) => unreadable.has(record.repo)).map((record) => record.prUrl);
+    const sessions = await this.readSessions(records.filter((record) => !withheld.includes(record.prUrl)), inboxes);
+    const held = new Set([...sessions.held, ...withheld]);
     // A held session counts as open, so no other review starts for its pull request, and a held running review keeps its slot.
     const heldRunning = records.filter((record) => held.has(record.prUrl) && record.status === "started").length;
     const planned = planTick({
@@ -147,7 +169,12 @@ class Watcher {
       reviewsAllowed: this.reviewsAllowed,
       defaultMode: this.defaultMode(),
     });
-    this.report([...this.standing, ...(viewer.teamsUnavailable ? [TEAMS_UNAVAILABLE] : [])], planned.state);
+    const failedChecks = Object.fromEntries([...unreadable.keys()].map((repo) => [repo, (state.failedChecks?.[repo] ?? 0) + 1]));
+    planned.state.failedChecks = failedChecks;
+    const unreadableNotices = [...unreadable]
+      .filter(([repo]) => failedChecks[repo]! >= UNREADABLE_NOTICE_CHECKS)
+      .map(([repo, reason]) => `Reviewonator cannot read ${repo}: ${reason}`);
+    this.report([...this.standing, ...(viewer.teamsUnavailable ? [TEAMS_UNAVAILABLE] : []), ...unreadableNotices], planned.state);
     for (const action of planned.actions) await this.perform(action, inboxes, sessions.live);
     await saveWatchState(planned.state, env);
   }
@@ -196,7 +223,7 @@ class Watcher {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return { status: { prUrl, reachable: true, ...agentStatusSchema.parse(await response.json()) }, live };
     } catch {
-      return isAlive(live.pid) ? { held: true } : { status: gone };
+      return isRunning(live.pid, live.startedAt, this.deps.bootTime) ? { held: true } : { status: gone };
     }
   }
 
@@ -241,6 +268,8 @@ class Watcher {
 
   private async startReview(record: ReviewRecord): Promise<void> {
     const { env, runner } = this.deps;
+    // A stopped watcher's Monitor is gone, so nobody would run the review; it stays queued for the next watcher.
+    if (this.signal?.aborted) return;
     let contextDir: string;
     try {
       contextDir = await prepareContextDirectory(runner, record.repo, repositoryWatch(this.watch, record.repo), env);
@@ -251,6 +280,7 @@ class Watcher {
       await writeReviewRecord({ ...record, status: "failed", failure, failureShown: false }, env);
       return;
     }
+    if (this.signal?.aborted) return;
     const workDir = join(liveStateDirectory(env), "watch", "work", liveStateKey(record.prUrl));
     await mkdir(workDir, { recursive: true, mode: 0o700 });
     // The Reviewonator process the agent starts reads this record, so it is saved before the agent is spawned.
@@ -363,6 +393,10 @@ function forOneCheck(github: WatchGitHub): WatchGitHub {
       return pulls.get(repo)!;
     },
   });
+}
+
+function firstLine(text: string): string {
+  return text.split("\n")[0]!.trim();
 }
 
 function oneLine(text: string): string {

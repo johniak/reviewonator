@@ -25,6 +25,11 @@ const start = new Date("2026-11-27T12:00:00.000Z");
 const urlOf = (number: number) => `https://github.com/${REPO}/pull/${number}`;
 const ago = (minutes: number) => new Date(start.getTime() - minutes * 60_000).toISOString();
 const LATER = "button returned:Later, gave up:false\n";
+/** The machine booted a week before the fake clock, so every recorded process started after it unless a test says otherwise. */
+const BOOT = Date.parse("2026-11-20T00:00:00.000Z");
+const GONE = "acme/gone";
+const goneUrl = (number: number) => `https://github.com/${GONE}/pull/${number}`;
+const GONE_ERROR = "gh api failed: GraphQL: Could not resolve to a Repository with the name 'acme/gone'. (repository)";
 const button = (name: string) => `button returned:${name}, gave up:false\n`;
 
 let stateDir: string;
@@ -46,7 +51,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   process.env.PATH = originalPath;
-  for (const name of ["FAIL_PAGE2", "TEAMS_FORBIDDEN"]) delete process.env[`REVIEWONATOR_TEST_GH_${name}`];
+  for (const name of ["FAIL_PAGE2", "TEAMS_FORBIDDEN", "TEAMS_RATE_LIMITED"]) delete process.env[`REVIEWONATOR_TEST_GH_${name}`];
   await rm(stateDir, { recursive: true, force: true });
   await rm(home, { recursive: true, force: true });
 });
@@ -127,6 +132,7 @@ function deps(overrides: Partial<WatchDeps> = {}): WatchDeps {
     log: (line) => logged.push(line),
     fetch: sessionServer("down").fetch,
     config: installConfig(unclaimed()),
+    bootTime: BOOT,
     ...overrides,
   };
 }
@@ -144,6 +150,21 @@ function settledState(baseline: Record<string, string> = { 3: "head3" }): WatchS
     },
   };
 }
+
+/** acme/gone cannot be read (the fixture answers that it does not exist); acme/widgets can. */
+const twoRepositories = (overrides: Record<string, unknown> = {}) => ({
+  ...overrides,
+  repositories: {
+    [GONE]: { rules: [{ name: GROUP, match: { requested: "nobody" }, autoReview: true }] },
+    [REPO]: { rules: [{ name: GROUP, match: { requested: "nobody" }, autoReview: true }] },
+  },
+});
+
+const goneState = () => ({
+  firstSeen: { 7: { headSha: "head7", at: ago(60) } },
+  lastDialog: { [GROUP]: { 7: ago(60) } },
+  autoReviewBaseline: { [GROUP]: {} },
+});
 
 function record(number: number, overrides: Partial<ReviewRecord> = {}): ReviewRecord {
   return {
@@ -212,20 +233,22 @@ describe("runWatch", () => {
 
   it("keeps going after gh fails and does not save partial state", async () => {
     await allowAutomaticReviews();
-    await saveWatchState(settledState(), env);
-    const before = await readFile(statePath(), "utf8");
+    const seeded = settledState();
+    await saveWatchState(seeded, env);
     // Pull request 3 is on the second page: a check that used the first page alone would think it closed.
     await writeReviewRecord(record(3, { status: "ready", startedAt: ago(30), readyAt: ago(10) }), env);
     await writeLiveState(liveState(3), env);
     const server = sessionServer({ open: true, reviewing: false, touchedAt: null });
     process.env.REVIEWONATOR_TEST_GH_FAIL_PAGE2 = "1";
     const controller = new AbortController();
-    const afterFailure: string[] = [];
+    const afterFailure: WatchState[] = [];
+    const requestsAfterFailure: number[] = [];
     let sleeps = 0;
     const sleep = async () => {
       sleeps += 1;
       if (sleeps === 1) {
-        afterFailure.push(await readFile(statePath(), "utf8"));
+        afterFailure.push(JSON.parse(await readFile(statePath(), "utf8")) as WatchState);
+        requestsAfterFailure.push(server.requests.length);
         delete process.env.REVIEWONATOR_TEST_GH_FAIL_PAGE2;
         clock = new Date(start.getTime() + 5 * 60_000);
       } else controller.abort();
@@ -233,13 +256,125 @@ describe("runWatch", () => {
 
     await runWatch(deps({ fetch: server.fetch, sleep }), { signal: controller.signal, events: true });
 
-    expect(logged).toEqual(["GitHub is not reachable: gh api failed: gh: API rate limit exceeded (HTTP 403) Try again later."]);
-    expect(afterFailure).toEqual([before]);
+    expect(logged).toEqual([`GitHub is not reachable for ${REPO}: gh api failed: gh: API rate limit exceeded (HTTP 403)`]);
+    // The failed check kept what it knew of the repository, left its reviews alone, and counted the failure.
+    expect(afterFailure.map((state) => state.repos)).toEqual([seeded.repos]);
+    expect(afterFailure.map((state) => state.failedChecks)).toEqual([{ [REPO]: 1 }]);
+    expect(requestsAfterFailure).toEqual([0]);
     expect(server.requests.filter((request) => request.method === "POST")).toEqual([]);
     expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "ready", headSha: "head3" });
     expect(emitted).toEqual([]);
-    // The second check ran on complete data and saved its state.
-    expect(JSON.parse(await readFile(statePath(), "utf8"))).toMatchObject({ lastCheckAt: clock.toISOString() });
+    // The second check ran on complete data, saved its state, and forgot the failure.
+    const saved = JSON.parse(await readFile(statePath(), "utf8")) as WatchState;
+    expect(saved.lastCheckAt).toBe(clock.toISOString());
+    expect(saved.failedChecks).toEqual({});
+  });
+
+  it("skips the whole check when the viewer cannot be read, as when the teams call is rate limited", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState(), env);
+    const before = await readFile(statePath(), "utf8");
+    const ready = record(3, { status: "ready", startedAt: ago(30), readyAt: ago(10) });
+    await writeReviewRecord(ready, env);
+    process.env.REVIEWONATOR_TEST_GH_TEAMS_RATE_LIMITED = "1";
+
+    await runWatch(deps(), { once: true, events: true });
+
+    expect(logged).toEqual(["GitHub is not reachable: gh api failed: gh: API rate limit exceeded for user ID 1. (HTTP 403)"]);
+    expect(await readFile(statePath(), "utf8")).toBe(before);
+    expect(await readReviewRecord(urlOf(3), env)).toEqual(ready);
+    expect(emitted).toEqual([]);
+  });
+
+  it("keeps watching the other repositories when one cannot be read", async () => {
+    await allowAutomaticReviews();
+    const seeded = settledState({});
+    seeded.repos[GONE] = goneState();
+    await saveWatchState(seeded, env);
+    const unreadable = record(7, { prUrl: goneUrl(7), repo: GONE, headSha: "head7", status: "ready", startedAt: ago(30), readyAt: ago(10) });
+    await writeReviewRecord(unreadable, env);
+    await writeLiveState(liveState(7, { prUrl: goneUrl(7) }), env);
+    const server = sessionServer({ open: true, reviewing: false, touchedAt: null });
+
+    await runWatch(deps({ fetch: server.fetch, config: installConfig(twoRepositories()) }), { once: true, events: true });
+
+    expect(logged).toEqual([`GitHub is not reachable for ${GONE}: ${GONE_ERROR}`]);
+    expect(emitted.map((line) => (JSON.parse(line) as { url: string }).url)).toEqual([urlOf(3)]);
+    // Read as closed, the unreadable pull request's untouched session would have been cancelled.
+    expect(server.requests).toEqual([]);
+    expect(await readReviewRecord(goneUrl(7), env)).toEqual(unreadable);
+    const saved = JSON.parse(await readFile(statePath(), "utf8")) as WatchState;
+    expect(saved.repos[GONE]).toEqual(goneState());
+    expect(saved.failedChecks).toEqual({ [GONE]: 1 });
+  });
+
+  it("keeps the slot of a running review in a repository that cannot be read", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState({}), env);
+    await writeReviewRecord(record(7, { prUrl: goneUrl(7), repo: GONE, headSha: "head7", status: "started", startedAt: ago(10) }), env);
+
+    await runWatch(deps({ config: installConfig(twoRepositories()) }), { once: true, events: true });
+
+    expect(emitted).toEqual([]);
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "queued" });
+    expect(await readReviewRecord(goneUrl(7), env)).toMatchObject({ status: "started" });
+  });
+
+  it("says once that a repository cannot be read after three failed checks in a row", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState(), env);
+    const counts: number[] = [];
+
+    for (let check = 0; check < 4; check += 1) {
+      await runWatch(deps({ config: installConfig(twoRepositories()) }), { once: true, events: true });
+      counts.push(emitted.length);
+      clock = new Date(clock.getTime() + 5 * 60_000);
+    }
+
+    expect(counts).toEqual([0, 0, 1, 1]);
+    expect(emitted).toEqual([JSON.stringify({ event: "notice", text: `Reviewonator cannot read ${GONE}: ${GONE_ERROR}` })]);
+    expect(logged).toEqual(Array.from({ length: 4 }, () => `GitHub is not reachable for ${GONE}: ${GONE_ERROR}`));
+  });
+
+  it("leaves a review queued when the watcher is stopped during the check", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState({}), env);
+    const controller = new AbortController();
+    // The Monitor stops the watcher while it reads GitHub; nobody would be left to run a review it started.
+    const stopping: CommandRunner = {
+      run: (command, args, input, options) => {
+        if (args.some((arg) => arg.includes("ReviewonatorOpenPullRequests"))) controller.abort();
+        return fixtureRunner.run(command, args, input, options);
+      },
+    };
+    const { runner, calls } = effects();
+
+    await runWatch(
+      deps({ runner, github: new WatchGitHub(stopping), config: installConfig(unclaimed({ autoReview: true })) }),
+      { signal: controller.signal, events: true },
+    );
+
+    expect(emitted).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "queued" });
+  });
+
+  it("emits no review when the watcher is stopped while the clone is prepared", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState({}), env);
+    const controller = new AbortController();
+    const runner: CommandRunner = {
+      async run(command) {
+        if (command === "gh") controller.abort();
+        return { stdout: "", stderr: "", exitCode: 0 };
+      },
+    };
+
+    await runWatch(deps({ runner, config: installConfig(unclaimed({ autoReview: true })) }), { signal: controller.signal, events: true });
+
+    expect(emitted).toEqual([]);
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "queued" });
+    expect(existsSync(join(stateDir, "watch", "work", liveStateKey(urlOf(3))))).toBe(false);
   });
 
   it("fails an automatic review whose repository instructions cannot be prepared", async () => {
@@ -329,17 +464,19 @@ describe("runWatch", () => {
 
   it("refuses a second watcher while the first is alive", async () => {
     await mkdir(join(stateDir, "watch"), { recursive: true });
-    await writeFile(lockPath(), `${process.ppid}\n`);
+    const lock = JSON.stringify({ pid: process.ppid, startedAt: ago(60) });
+    await writeFile(lockPath(), lock);
 
-    await expect(runWatch(deps(), { once: true, events: true })).rejects.toThrow(`Another reviewonator watch is running (pid ${process.ppid}).`);
+    await expect(runWatch(deps(), { once: true, events: true }))
+      .rejects.toThrow(`Another reviewonator watch is running (pid ${process.ppid}). If it is not, delete ${lockPath()}.`);
 
-    expect(await readFile(lockPath(), "utf8")).toBe(`${process.ppid}\n`);
+    expect(await readFile(lockPath(), "utf8")).toBe(lock);
     expect(existsSync(statePath())).toBe(false);
   });
 
   it("takes over the lock of a watcher that has ended and releases it when done", async () => {
     await mkdir(join(stateDir, "watch"), { recursive: true });
-    await writeFile(lockPath(), `${await deadPid()}\n`);
+    await writeFile(lockPath(), JSON.stringify({ pid: await deadPid(), startedAt: ago(60) }));
     let held = "";
     const sleep = async () => {
       held = await readFile(lockPath(), "utf8");
@@ -349,8 +486,27 @@ describe("runWatch", () => {
 
     await runWatch(deps({ sleep }), { signal: controller.signal, events: true });
 
-    expect(held).toBe(`${process.pid}\n`);
+    expect(JSON.parse(held)).toEqual({ pid: process.pid, startedAt: start.toISOString() });
     expect(existsSync(lockPath())).toBe(false);
+    expect(existsSync(statePath())).toBe(true);
+  });
+
+  it("takes over a lock from before the machine booted, even when its pid runs again", async () => {
+    await mkdir(join(stateDir, "watch"), { recursive: true });
+    await writeFile(lockPath(), JSON.stringify({ pid: process.ppid, startedAt: new Date(BOOT - 60_000).toISOString() }));
+
+    await runWatch(deps(), { once: true, events: true });
+
+    expect(existsSync(lockPath())).toBe(false);
+    expect(existsSync(statePath())).toBe(true);
+  });
+
+  it("takes over a lock it cannot read", async () => {
+    await mkdir(join(stateDir, "watch"), { recursive: true });
+    await writeFile(lockPath(), `${process.ppid}\n`);
+
+    await runWatch(deps(), { once: true, events: true });
+
     expect(existsSync(statePath())).toBe(true);
   });
 
@@ -447,6 +603,32 @@ describe("runWatch", () => {
     await runWatch(deps({ fetch, config }), { once: true, events: true });
     expect(emitted.map((line) => JSON.parse(line).url)).toEqual([urlOf(1)]);
     expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "started" });
+  });
+
+  it("does not hold a session whose process started before the machine booted", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState(), env);
+    await writeReviewRecord(record(3, { status: "ready", startedAt: ago(30), readyAt: ago(10) }), env);
+    // This test's own pid is alive, but the session was recorded before the reboot, so the pid now belongs to another process.
+    await writeLiveState(liveState(3, { startedAt: ago(20) }), env);
+
+    await runWatch(deps({ bootTime: Date.parse(ago(15)) }), { once: true, events: true });
+
+    expect(logged).toEqual([]);
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "finished" });
+  });
+
+  it.skipIf(process.getuid?.() === 0)("does not hold a session whose pid belongs to another user", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState(), env);
+    await writeReviewRecord(record(3, { status: "ready", startedAt: ago(30), readyAt: ago(10) }), env);
+    // Pid 1 is the system's init process: a review session of this user can never run under it.
+    await writeLiveState(liveState(3, { pid: 1 }), env);
+
+    await runWatch(deps(), { once: true, events: true });
+
+    expect(logged).toEqual([]);
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "finished" });
   });
 
   it("finishes a ready review whose session process has ended", async () => {

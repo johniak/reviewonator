@@ -108,8 +108,10 @@ export class WatchGitHub {
       const teams = await this.pages("user/teams?per_page=100", teamSchema);
       return { login: user.login, teams: teams.map((team) => `${team.organization.login}/${team.slug}`) };
     } catch (error) {
-      // A token without read:org cannot list teams; watching still works for direct requests.
-      if (error instanceof GitHubUnavailableError && /HTTP (403|404)/.test(error.message)) {
+      // A token without read:org cannot list teams; watching still works for direct requests. A rate limit is a 403 too,
+      // but it passes, and dropping team requests until then would forget their pull requests.
+      const forbidden = error instanceof GitHubUnavailableError && /HTTP (403|404)/.test(error.message);
+      if (forbidden && !/rate limit|HTTP 429/i.test(error.message)) {
         return { login: user.login, teams: [], teamsUnavailable: true };
       }
       throw error;
