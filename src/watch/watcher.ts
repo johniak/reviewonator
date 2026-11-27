@@ -149,6 +149,8 @@ class Watcher {
         log(`GitHub is not reachable for ${repo}: ${firstLine(error.message)}`);
       }
     }
+    // A stopped check shows no dialog and reports nothing; the next watcher checks again.
+    if (this.signal?.aborted) return;
 
     const [state, records] = await Promise.all([loadWatchState(env), listReviewRecords(env)]);
     // The reviews of an unreadable repository are held like an unanswered session: its state entry is not planned either.
@@ -274,6 +276,8 @@ class Watcher {
     try {
       contextDir = await prepareContextDirectory(runner, record.repo, repositoryWatch(this.watch, record.repo), env);
     } catch (error) {
+      // The stop may have ended the clone too; that is no failure of the repository.
+      if (this.signal?.aborted) return;
       // Retrying would block the queue for good when the clone cannot be read, so the user is told instead.
       const failure = `The repository instructions could not be prepared: ${oneLine(messageOf(error))}`;
       this.deps.log(`${failure} (${record.prUrl})`);

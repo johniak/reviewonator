@@ -336,11 +336,11 @@ describe("runWatch", () => {
     expect(logged).toEqual(Array.from({ length: 4 }, () => `GitHub is not reachable for ${GONE}: ${GONE_ERROR}`));
   });
 
-  it("leaves a review queued when the watcher is stopped during the check", async () => {
+  it("plans nothing when the watcher is stopped while it reads GitHub", async () => {
     await allowAutomaticReviews();
-    await saveWatchState(settledState({}), env);
+    // A first check would show a dialog, and unreadable teams would raise a notice.
+    process.env.REVIEWONATOR_TEST_GH_TEAMS_FORBIDDEN = "1";
     const controller = new AbortController();
-    // The Monitor stops the watcher while it reads GitHub; nobody would be left to run a review it started.
     const stopping: CommandRunner = {
       run: (command, args, input, options) => {
         if (args.some((arg) => arg.includes("ReviewonatorOpenPullRequests"))) controller.abort();
@@ -349,13 +349,49 @@ describe("runWatch", () => {
     };
     const { runner, calls } = effects();
 
-    await runWatch(
-      deps({ runner, github: new WatchGitHub(stopping), config: installConfig(unclaimed({ autoReview: true })) }),
-      { signal: controller.signal, events: true },
-    );
+    await runWatch(deps({ runner, github: new WatchGitHub(stopping) }), { signal: controller.signal, events: true });
 
     expect(emitted).toEqual([]);
     expect(calls).toEqual([]);
+    expect(existsSync(statePath())).toBe(false);
+  });
+
+  it("leaves a review queued when the watcher is stopped after it read GitHub", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState({}), env);
+    // The stop arrives while the session of pull request 1 is read; nobody would be left to run a review started now.
+    await writeLiveState(liveState(1), env);
+    const controller = new AbortController();
+    const fetch = (async (_input: string | URL | Request, _init?: RequestInit) => {
+      controller.abort();
+      return Response.json({ open: true, reviewing: false, touchedAt: null });
+    }) as typeof globalThis.fetch;
+    const { runner, calls } = effects();
+
+    await runWatch(deps({ runner, fetch, config: installConfig(unclaimed({ autoReview: true })) }), { signal: controller.signal, events: true });
+
+    expect(emitted).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "queued" });
+  });
+
+  it("leaves a review queued when the stop also kills the clone", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState({}), env);
+    const controller = new AbortController();
+    // Ctrl-C, or a stop sent to the process group, ends gh repo clone too.
+    const runner: CommandRunner = {
+      async run(command) {
+        if (command !== "gh") return { stdout: "", stderr: "", exitCode: 0 };
+        controller.abort();
+        return { stdout: "", stderr: "", exitCode: 130 };
+      },
+    };
+
+    await runWatch(deps({ runner, config: installConfig(unclaimed({ autoReview: true })) }), { signal: controller.signal, events: true });
+
+    expect(emitted).toEqual([]);
+    expect(logged).toEqual([]);
     expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "queued" });
   });
 
@@ -618,17 +654,18 @@ describe("runWatch", () => {
     expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "finished" });
   });
 
-  it.skipIf(process.getuid?.() === 0)("does not hold a session whose pid belongs to another user", async () => {
+  it("holds a session whose pid answers only with a permission error", async () => {
     await allowAutomaticReviews();
     await saveWatchState(settledState(), env);
-    await writeReviewRecord(record(3, { status: "ready", startedAt: ago(30), readyAt: ago(10) }), env);
-    // Pid 1 is the system's init process: a review session of this user can never run under it.
+    const ready = record(3, { status: "ready", headSha: "old3", startedAt: ago(30), readyAt: ago(10) });
+    await writeReviewRecord(ready, env);
+    // A sandboxed watcher gets EPERM even for a live process of its own user, so EPERM means alive. As root, pid 1 is alive too.
     await writeLiveState(liveState(3, { pid: 1 }), env);
 
     await runWatch(deps(), { once: true, events: true });
 
-    expect(logged).toEqual([]);
-    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "finished" });
+    expect(logged).toEqual([`The Reviewonator session of ${urlOf(3)} did not answer. It is checked again next time.`]);
+    expect(await readReviewRecord(urlOf(3), env)).toEqual(ready);
   });
 
   it("finishes a ready review whose session process has ended", async () => {

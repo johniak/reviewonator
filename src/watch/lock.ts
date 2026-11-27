@@ -13,8 +13,8 @@ export function bootTime(): number {
 }
 
 /**
- * Whether this user's process, recorded with its pid and start time, still runs. A process recorded before the boot
- * has ended, and a pid that answers for another user was reused, whatever runs under that pid now.
+ * Whether a process recorded with its pid and start time still runs. A process recorded before the boot has ended,
+ * whatever runs under that pid now.
  */
 export function isRunning(pid: number, startedAt: string, booted: number): boolean {
   if (Date.parse(startedAt) < booted) return false;
@@ -23,9 +23,9 @@ export function isRunning(pid: number, startedAt: string, booted: number): boole
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    // ESRCH: no such process; EPERM: the process belongs to another user.
-    return false;
+  } catch (error) {
+    // EPERM is a live process: of another user, or of this user seen from a sandbox that may not signal it.
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
