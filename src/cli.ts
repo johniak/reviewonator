@@ -6,6 +6,7 @@ import appHtml from "../web-dist/index.txt" with { type: "text" };
 import { reviewDocumentSchema, validateReviewLocations } from "./domain/review";
 import { GitHubClient } from "./github/client";
 import { readReviewRecord } from "./watch/records";
+import { startsQuietly } from "./watch/scheduler";
 import { BunCommandRunner, openBrowser } from "./platform/command";
 import { createApp } from "./server/app";
 import { FilePreferenceStore } from "./server/preferences";
@@ -272,8 +273,7 @@ async function main(): Promise<void> {
   }
 
   // An automatic review that asked not to open the browser waits quietly until the user comes to it.
-  const record = live ? await readReviewRecord(prUrl) : null;
-  const quiet = record?.status === "started" && !record.openBrowser;
+  const quiet = live && startsQuietly(await readReviewRecord(prUrl), new Date());
   if (!values["no-open"] && !quiet) {
     await openBrowser(url, runner);
   }

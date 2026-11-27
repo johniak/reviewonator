@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { GroupSettings, WatchConfig } from "../../src/watch/config";
 import type { Inbox, InboxGroup, InboxItem } from "../../src/watch/inbox";
 import type { ReviewRecord } from "../../src/watch/records";
-import { AGENT_DID_NOT_START, planTick, type Action, type SessionStatus } from "../../src/watch/scheduler";
+import { AGENT_DID_NOT_START, agentStartMinutes, planTick, startsQuietly, type Action, type SessionStatus } from "../../src/watch/scheduler";
 import type { WatchState } from "../../src/watch/state";
 
 const now = new Date("2026-11-27T12:00:00.000Z");
@@ -519,8 +519,23 @@ describe("running reviews", () => {
     expect(actions).toEqual([]);
   });
 
-  it("fails a started review whose agent did not start Reviewonator within an hour", () => {
-    const records = [record(1, { status: "started", startedAt: ago(60) }), record(2, { status: "started", startedAt: ago(90) })];
+  it("gives the agent of an early review an hour and the agent of a full review three hours to start Reviewonator", () => {
+    expect([agentStartMinutes("early"), agentStartMinutes("full")]).toEqual([60, 180]);
+    const records = [
+      record(1, { status: "started", startedAt: ago(59), mode: "early" }),
+      record(2, { status: "started", startedAt: ago(179) }),
+    ];
+    const input = { ...listed(1, 2), records, config: config({ maxConcurrentReviews: 2 }) };
+
+    expect(tick(input).actions).toEqual([]);
+    expect(tick({ ...input, now: later(1) }).actions.map((action) => [action.kind, (action as { record: ReviewRecord }).record.number])).toEqual([
+      ["markFailed", 1],
+    ]);
+    expect(tick({ ...input, records: [records[1]!], now: later(1) }).actions.map((action) => action.kind)).toEqual(["markFailed"]);
+  });
+
+  it("fails a started review whose agent did not start Reviewonator in time", () => {
+    const records = [record(1, { status: "started", startedAt: ago(60), mode: "early" }), record(2, { status: "started", startedAt: ago(90), mode: "early" })];
     const input = { openPrUrls: open, sessions: [session(2, { reachable: false, open: false })], config: config({ maxConcurrentReviews: 2 }) };
     const failed = (each: ReviewRecord) => ({
       kind: "markFailed",
@@ -539,7 +554,7 @@ describe("running reviews", () => {
 
   it("a long sleep does not fail a review its agent is still writing", () => {
     let state: WatchState = { lastCheckAt: ago(180), repos: {} };
-    let records = [record(1, { status: "started", startedAt: ago(190) }), record(2, { queuedAt: ago(185) })];
+    let records = [record(1, { status: "started", startedAt: ago(190), mode: "early" }), record(2, { queuedAt: ago(185) })];
 
     const checks: string[][] = [];
     for (let step = 0; step <= 12; step += 1) {
@@ -577,7 +592,7 @@ describe("running reviews", () => {
   it("holds the slot of a review whose dialog waits for the next check", () => {
     const records = [
       record(1, { status: "started", startedAt: ago(20) }),
-      record(3, { status: "started", startedAt: ago(60) }),
+      record(3, { status: "started", startedAt: ago(60), mode: "early" }),
       record(2, { queuedAt: ago(10) }),
     ];
     const input = { ...listed(1, 2, 3), records, sessions: [session(1)], config: config({ maxConcurrentReviews: 2 }) };
@@ -612,6 +627,31 @@ describe("running reviews", () => {
     });
 
     expect(kinds(actions)).toEqual(["markReady", "startReview"]);
+  });
+});
+
+describe("startsQuietly", () => {
+  const started = (minutes: number, overrides: Partial<ReviewRecord> = {}) => record(1, { status: "started", startedAt: ago(minutes), ...overrides });
+
+  it("keeps the browser closed for an automatic review whose agent may still start Reviewonator", () => {
+    // The agent may start Reviewonator up to an hour after the watcher gave up on it.
+    expect(startsQuietly(started(239), now)).toBe(true);
+    expect(startsQuietly(started(240), now)).toBe(false);
+    expect(startsQuietly(started(119, { mode: "early" }), now)).toBe(true);
+    expect(startsQuietly(started(120, { mode: "early" }), now)).toBe(false);
+  });
+
+  it("stays quiet for a late agent after its review was failed for not starting", () => {
+    expect(startsQuietly(started(200, { status: "failed", failure: AGENT_DID_NOT_START }), now)).toBe(true);
+    expect(startsQuietly(started(200, { status: "failed", failure: "A tool was denied." }), now)).toBe(false);
+  });
+
+  it("opens the browser for a stale record, a review that asked for it, and no automatic review at all", () => {
+    expect(startsQuietly(started(600), now)).toBe(false);
+    expect(startsQuietly(record(1, { status: "started" }), now)).toBe(false);
+    expect(startsQuietly(started(10, { openBrowser: true }), now)).toBe(false);
+    expect(startsQuietly(started(10, { status: "ready" }), now)).toBe(false);
+    expect(startsQuietly(null, now)).toBe(false);
   });
 });
 

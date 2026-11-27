@@ -4,8 +4,28 @@ import type { ReviewRecord } from "./records";
 import type { RepositoryWatchState, WatchState } from "./state";
 
 export const AGENT_DID_NOT_START = "The review agent did not start Reviewonator.";
-const AGENT_START_MINUTES = 60;
+/** An early review starts Reviewonator right away; a full review starts it only when every finding is written. */
+const EARLY_AGENT_START_MINUTES = 60;
+const FULL_AGENT_START_MINUTES = 180;
+/** How long after the watcher gave up on an agent it may still start Reviewonator, which then still stays quiet. */
+const LATE_START_MINUTES = 60;
 const MINUTE = 60_000;
+
+/** How long the agent of an automatic review may take to start Reviewonator before its review is failed. */
+export function agentStartMinutes(mode: ReviewRecord["mode"]): number {
+  return mode === "early" ? EARLY_AGENT_START_MINUTES : FULL_AGENT_START_MINUTES;
+}
+
+/**
+ * True when Reviewonator is started by the agent of an automatic review that asked not to open the browser. A record
+ * older than the agent's time to start, plus a late hour, is left over from an earlier review and opens the browser.
+ */
+export function startsQuietly(record: ReviewRecord | null, now: Date): boolean {
+  if (!record || record.openBrowser || record.startedAt === undefined) return false;
+  const waiting = record.status === "started" || (record.status === "failed" && record.failure === AGENT_DID_NOT_START);
+  const minutes = (now.getTime() - Date.parse(record.startedAt)) / MINUTE;
+  return waiting && minutes < agentStartMinutes(record.mode) + LATE_START_MINUTES;
+}
 
 /**
  * What the watcher learned about the live session of a reviewed pull request.
@@ -228,7 +248,7 @@ function followRecord(record: ReviewRecord, context: RecordContext): RecordActio
       ? { kind: "notifyNewerHead", headSha: head!, record: { ...record, newerHeadNotified: head } }
       : null;
   const minutesSince = (time: string | undefined) => (now.getTime() - Date.parse(time ?? record.queuedAt)) / MINUTE;
-  // The agent's hour starts again when the watcher wakes, because the agent slept too.
+  // The agent's time starts again when the watcher wakes, because the agent slept too.
   const agentMinutes = () => Math.min(minutesSince(record.startedAt), minutesSince(context.awakeSince ?? record.startedAt));
 
   switch (record.status) {
@@ -236,7 +256,7 @@ function followRecord(record: ReviewRecord, context: RecordContext): RecordActio
     case "queued":
       return listed ? null : finish();
     case "started":
-      if (!session?.reachable) return agentMinutes() >= AGENT_START_MINUTES ? fail(AGENT_DID_NOT_START) : null;
+      if (!session?.reachable) return agentMinutes() >= agentStartMinutes(record.mode) ? fail(AGENT_DID_NOT_START) : null;
       if (!session.open) return finish();
       if (!touched && !open) return cancel("closed");
       if (!touched && headMoved) return cancel("head-moved");

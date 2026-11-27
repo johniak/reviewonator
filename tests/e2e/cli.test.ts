@@ -893,7 +893,11 @@ describe("Reviewonator CLI end-to-end", () => {
       expect(stdout).toContain("[--early]");
     });
 
-    it("does not open the browser for an automatic review that asks not to", async () => {
+    it.each([
+      ["does not open the browser for an automatic review that asks not to", 0, ""],
+      // A record that outlived its agent's time to start, plus the late hour, belongs to a review that is long gone.
+      ["opens the browser when the automatic review that asked not to is long gone", 5 * 60, "url"],
+    ])("%s", async (_name, startedMinutesAgo, expected) => {
       const state = await mkdtemp(join(tmpdir(), "reviewonator-e2e-open-"));
       const bin = await mkdtemp(join(tmpdir(), "reviewonator-e2e-bin-"));
       const captured = join(bin, "captured.txt");
@@ -902,9 +906,10 @@ describe("Reviewonator CLI end-to-end", () => {
         await writeFile(join(bin, name), `#!/bin/sh\necho "$@" >> "${captured}"\n`, { mode: 0o755 });
       }
       const env = { REVIEWONATOR_STATE_DIR: state };
+      const startedAt = new Date(Date.now() - startedMinutesAgo * 60_000).toISOString();
       await writeReviewRecord({
         prUrl, repo: "acme/widgets", number: 42, headSha: "abc", status: "started", openBrowser: false,
-        mode: "full", queuedAt: new Date().toISOString(),
+        mode: "full", queuedAt: startedAt, startedAt,
       }, env);
 
       const child = spawn("bun", ["src/cli.ts", prUrl, "--review-file", reviewFile, "--live", "--port", "0"], {
@@ -930,7 +935,7 @@ describe("Reviewonator CLI end-to-end", () => {
       await authenticatedFetch(baseUrl, token, "/api/cancel", { method: "POST", body: "{}" });
       await exit;
 
-      expect(await readFile(captured, "utf8")).toBe("");
+      expect(await readFile(captured, "utf8")).toBe(expected === "url" ? `${baseUrl}#${token}\n` : "");
     }, 30_000);
   });
 });
