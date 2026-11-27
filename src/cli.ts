@@ -4,6 +4,7 @@ import favicon from "../web/favicon.svg" with { type: "text" };
 import appHtml from "../web-dist/index.txt" with { type: "text" };
 import { reviewDocumentSchema, validateReviewLocations } from "./domain/review";
 import { GitHubClient } from "./github/client";
+import { readReviewRecord } from "./watch/records";
 import { BunCommandRunner, openBrowser } from "./platform/command";
 import { createApp } from "./server/app";
 import { FilePreferenceStore } from "./server/preferences";
@@ -235,7 +236,10 @@ async function main(): Promise<void> {
     process.stderr.write(`Live discussion is active for ${new URL(prUrl).href}\n`);
   }
 
-  if (!values["no-open"]) {
+  // An automatic review that asked not to open the browser waits quietly until the user comes to it.
+  const record = live ? await readReviewRecord(prUrl) : null;
+  const quiet = record?.status === "started" && !record.openBrowser;
+  if (!values["no-open"] && !quiet) {
     await openBrowser(url, runner);
   }
 

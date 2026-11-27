@@ -20,6 +20,8 @@ export type SessionSnapshot = {
   agentPending: boolean;
   /** Set while an early review waits for the agent's final delivery. */
   reviewing: { startedAt: string } | null;
+  /** The pull request's head commit when it moved after this review began. */
+  newerHeadSha: string | null;
 };
 
 export type CommentActions = {

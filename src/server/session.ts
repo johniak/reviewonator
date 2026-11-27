@@ -68,6 +68,10 @@ export class ReviewSession {
   private changeVersion = 0;
   private changeWaiters: ((version: number | null) => void)[] = [];
   private readonly viewedFiles: Set<string>;
+  /** When the user first looked at or changed the review; an automatic review untouched until then may be discarded. */
+  private touchedAt: string | null = null;
+  /** The head commit of the pull request when it moved after this review began. */
+  private newerHeadSha: string | null = null;
 
   constructor(
     readonly pullRequest: PullRequest,
@@ -108,6 +112,21 @@ export class ReviewSession {
     return this.state === "open";
   }
 
+  /** Marks the review as seen by the user. Only the first call counts. */
+  touch(): void {
+    this.touchedAt ??= new Date().toISOString();
+  }
+
+  agentStatus(): { open: boolean; reviewing: boolean; touchedAt: string | null } {
+    return { open: this.isOpen, reviewing: Boolean(this.reviewing), touchedAt: this.touchedAt };
+  }
+
+  setNewerHead(sha: string): void {
+    if (this.newerHeadSha === sha) return;
+    this.newerHeadSha = sha;
+    this.notifyChanged();
+  }
+
   snapshot() {
     return {
       pullRequest: this.pullRequest,
@@ -116,6 +135,7 @@ export class ReviewSession {
       live: this.live,
       version: this.version,
       reviewing: this.reviewing,
+      newerHeadSha: this.newerHeadSha,
       agentPending: !this.reviewing && Boolean(this.activeAgentRequest || this.pendingAgentRequests.length),
       discussion: this.discussion,
       viewedFiles: [...this.viewedFiles],
@@ -127,6 +147,7 @@ export class ReviewSession {
 
   requestRevision(input: unknown): void {
     this.assertOpen();
+    this.touch();
     if (this.live && !this.reviewing && (this.activeAgentRequest || this.pendingAgentRequests.length > 0)) {
       throw new Error("The AI agent is already working on the previous request.");
     }
@@ -298,6 +319,7 @@ export class ReviewSession {
 
   addUserComment(input: unknown): ReviewComment {
     this.assertOpen();
+    this.touch();
     const { path, line, side, body } = userCommentInputSchema.parse(input);
     if (!isLineInDiff(this.patch, { path, line, side })) {
       throw new CommentChangeError(`Comments can only be placed on lines inside the pull request diff: ${path}:${line}`);
@@ -312,6 +334,7 @@ export class ReviewSession {
 
   editComment(id: string, input: unknown): ReviewComment {
     this.assertOpen();
+    this.touch();
     const { body, severity } = commentEditSchema.parse(input);
     const current = this.findComment(id);
     if (current.discussion?.at(-1)?.author === "user") {
@@ -333,6 +356,7 @@ export class ReviewSession {
 
   deleteUserComment(id: string): void {
     this.assertOpen();
+    this.touch();
     if (this.findComment(id).author !== "user") throw new CommentChangeError("Only comments you wrote can be deleted.");
     this.deletedUserCommentIds.add(id);
     this.replaceComments(this.review.comments.filter((comment) => comment.id !== id));
@@ -359,6 +383,7 @@ export class ReviewSession {
 
   async setFileViewed(input: unknown): Promise<string[]> {
     this.assertOpen();
+    this.touch();
     const { path, viewed } = viewedFileRequestSchema.parse(input);
     if (!this.fileRevisions.has(path)) {
       throw new Error(`File is not part of this pull request: ${path}`);

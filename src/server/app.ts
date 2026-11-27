@@ -15,6 +15,7 @@ type AppDependencies = {
 };
 
 const dismissalSchema = z.object({ version: z.string().min(1) });
+const headSchema = z.object({ headSha: z.string().min(1) });
 const deliverySchema = z.object({ review: z.unknown(), final: z.boolean() });
 const preferencesElement = /(<script id="reviewonator-preferences" type="application\/json">)[^<]*(<\/script>)/;
 
@@ -52,7 +53,10 @@ export function createApp({ html, favicon, token, session, updates, preferences 
     await next();
   });
 
-  app.get("/api/session", (context) => context.json(session.snapshot()));
+  app.get("/api/session", (context) => {
+    session.touch();
+    return context.json(session.snapshot());
+  });
 
   app.get("/api/update-notice", async (context) => context.json({ notice: (await updates?.notice()) ?? null }));
 
@@ -102,6 +106,14 @@ export function createApp({ html, favicon, token, session, updates, preferences 
 
   app.post("/api/agent/respond", async (context) => {
     session.respond(await context.req.json());
+    return context.json({ status: "accepted" });
+  });
+
+  app.get("/api/agent/status", (context) => context.json(session.agentStatus()));
+
+  app.post("/api/agent/head", async (context) => {
+    const { headSha } = headSchema.parse(await context.req.json());
+    session.setNewerHead(headSha);
     return context.json({ status: "accepted" });
   });
 

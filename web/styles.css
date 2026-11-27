@@ -1498,3 +1498,19 @@ a.briefing-ticket:hover { background: var(--pc-bg-hover); border-color: var(--pc
   .pr-heading a span { display: none; }
   .brand-lockup strong { display: none; }
 }
+
+.newer-head-notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--pc-warning);
+  border-radius: 6px;
+  background: var(--pc-warning-subtle);
+  color: var(--pc-warning);
+  font-size: 13px;
+}
+.newer-head-notice svg { flex: none; margin-top: 2px; }
+.newer-head-notice strong { display: block; }
+.newer-head-notice p { margin: 2px 0 0; color: var(--pc-fg-default); }

@@ -29,6 +29,7 @@ import { MarkdownText } from "./components/MarkdownText";
 import { PrBriefing, PrBriefingPending, pullRequestPeople } from "./components/PrBriefing";
 import { commentCardId, ReviewCommentCard } from "./components/ReviewCommentCard";
 import { ReviewFindingNavigation } from "./components/ReviewFindingNavigation";
+import { NewerHeadNotice } from "./components/NewerHeadNotice";
 import { ReviewingStatus } from "./components/ReviewingStatus";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { UpdateNoticeToast } from "./components/UpdateNotice";
@@ -642,6 +643,7 @@ export function App() {
         </aside>
 
         <main className="review-canvas">
+          <NewerHeadNotice newerHeadSha={session.newerHeadSha} />
           {!review.briefing && reviewing && <PrBriefingPending />}
           {review.briefing && (
             <PrBriefing

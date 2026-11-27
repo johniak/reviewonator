@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ReviewDocument } from "../../src/domain/review";
 import { liveStatePath, writeLiveState } from "../../src/server/live-state";
+import { writeReviewRecord } from "../../src/watch/records";
 
 const fixtureDir = resolve("tests/e2e/fixtures");
 const reviewFile = join(fixtureDir, "review.json");
@@ -719,5 +720,45 @@ describe("Reviewonator CLI end-to-end", () => {
       expect(stdout).toContain("reviewonator deliver <PR_URL> --review-file <PATH> [--final]");
       expect(stdout).toContain("[--early]");
     });
+
+    it("does not open the browser for an automatic review that asks not to", async () => {
+      const state = await mkdtemp(join(tmpdir(), "reviewonator-e2e-open-"));
+      const bin = await mkdtemp(join(tmpdir(), "reviewonator-e2e-bin-"));
+      const captured = join(bin, "captured.txt");
+      await writeFile(captured, "");
+      for (const name of ["open", "xdg-open"]) {
+        await writeFile(join(bin, name), `#!/bin/sh\necho "$@" >> "${captured}"\n`, { mode: 0o755 });
+      }
+      const env = { REVIEWONATOR_STATE_DIR: state };
+      await writeReviewRecord({
+        prUrl, repo: "acme/widgets", number: 42, headSha: "abc", status: "started", openBrowser: false,
+        mode: "full", queuedAt: new Date().toISOString(),
+      }, env);
+
+      const child = spawn("bun", ["src/cli.ts", prUrl, "--review-file", reviewFile, "--live", "--port", "0"], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env, REVIEWONATOR_NO_UPDATE_CHECK: "1", ...env,
+          PATH: `${bin}${delimiter}${fixtureDir}${delimiter}${process.env.PATH}`,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      activeChildren.add(child);
+      const exit = waitForExit(child);
+      let stderr = "";
+      const { baseUrl, token } = await new Promise<{ baseUrl: string; token: string }>((resolveReady, reject) => {
+        const timeout = setTimeout(() => reject(new Error(`Reviewonator did not start. ${stderr}`)), 10_000);
+        child.stderr.on("data", (chunk) => {
+          stderr += chunk.toString();
+          const match = stderr.match(/(http:\/\/127\.0\.0\.1:\d+\/)#([\w-]+)/);
+          if (match) { clearTimeout(timeout); resolveReady({ baseUrl: match[1], token: match[2] }); }
+        });
+      });
+      await new Promise((done) => setTimeout(done, 500));
+      await authenticatedFetch(baseUrl, token, "/api/cancel", { method: "POST", body: "{}" });
+      await exit;
+
+      expect(await readFile(captured, "utf8")).toBe("");
+    }, 30_000);
   });
 });

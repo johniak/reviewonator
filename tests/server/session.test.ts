@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PullRequest } from "../../src/domain/pull-request";
 import { reviewDocumentSchema, type PublishRequest, type ReviewComment } from "../../src/domain/review";
 import type { GitHubGateway, LoadedPullRequest, PublishedReview } from "../../src/github/client";
@@ -897,5 +897,78 @@ describe("an early review", () => {
     expect(() => session.deliver(review, true)).toThrow("The AI agent has already delivered its review.");
     expect(() => new ReviewSession(pullRequest, patch, review, new FakeGitHub(), [], true).deliver(review, true))
       .toThrow("The AI agent has already delivered its review.");
+  });
+});
+
+describe("touch, agent status and newer head", () => {
+  const edit = { path: "src/example.ts", line: 2, side: "LEFT" as const, body: "Keep the old constant for now." };
+  const liveSession = () => new ReviewSession(pullRequest, patch, review, new FakeGitHub(), [], true);
+
+  it("sets touchedAt once and keeps the first time", () => {
+    vi.useFakeTimers();
+    try {
+      const session = liveSession();
+      expect(session.agentStatus().touchedAt).toBeNull();
+      vi.setSystemTime(new Date("2026-11-27T10:00:00Z"));
+      session.touch();
+      vi.setSystemTime(new Date("2026-11-27T11:00:00Z"));
+      session.touch();
+      expect(session.agentStatus().touchedAt).toBe("2026-11-27T10:00:00.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is touched by each user action", async () => {
+    const touched = async (act: (session: ReviewSession) => unknown) => {
+      const session = liveSession();
+      expect(session.agentStatus().touchedAt).toBeNull();
+      await act(session);
+      return session.agentStatus().touchedAt;
+    };
+    expect(await touched((session) => session.addUserComment(edit))).not.toBeNull();
+    expect(await touched((session) => session.editComment(session.review.comments[0].id, { body: "Changed." }))).not.toBeNull();
+    expect(await touched((session) => session.setFileViewed({ path: "src/example.ts", viewed: true }))).not.toBeNull();
+    expect(await touched((session) => session.requestRevision({ requests: [{ commentId: "S1", message: "Verify the caller." }] }))).not.toBeNull();
+  });
+
+  it("is touched by deleting a user comment", () => {
+    const session = liveSession();
+    session.addUserComment(edit);
+    session.deleteUserComment("H1");
+    expect(session.agentStatus().touchedAt).not.toBeNull();
+  });
+
+  it("is not touched by the agent delivering or responding", () => {
+    const early = new ReviewSession(pullRequest, patch, { ...review, comments: [], userThreads: [] }, new FakeGitHub(), [], true, [], { early: true });
+    early.deliver({ ...review, comments: [], userThreads: [] }, false);
+    early.deliver(review, true);
+    expect(early.agentStatus().touchedAt).toBeNull();
+
+    const session = liveSession();
+    try { session.respond(session.review); } catch { /* nothing was requested */ }
+    expect(session.agentStatus().touchedAt).toBeNull();
+  });
+
+  it("reports whether the session is open and the agent is still reviewing", () => {
+    const early = new ReviewSession(pullRequest, patch, { ...review, comments: [], userThreads: [] }, new FakeGitHub(), [], true, [], { early: true });
+    expect(early.agentStatus()).toEqual({ open: true, reviewing: true, touchedAt: null });
+    early.deliver(review, true);
+    expect(early.agentStatus()).toEqual({ open: true, reviewing: false, touchedAt: null });
+    early.cancel();
+    expect(early.agentStatus().open).toBe(false);
+  });
+
+  it("records a newer head once, notifies once, and shows it in the snapshot", () => {
+    const session = liveSession();
+    expect(session.snapshot().newerHeadSha).toBeNull();
+    const before = session.version;
+    session.setNewerHead("abc123");
+    session.setNewerHead("abc123");
+    expect(session.snapshot().newerHeadSha).toBe("abc123");
+    expect(session.version).toBe(before + 1);
+    session.setNewerHead("def456");
+    expect(session.snapshot().newerHeadSha).toBe("def456");
+    expect(session.version).toBe(before + 2);
   });
 });

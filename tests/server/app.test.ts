@@ -318,4 +318,30 @@ describe("saved preferences", () => {
     expect((await preferences.read()).theme).toBe("system");
     expect((await preferences.read()).palette).toBe("copper");
   });
+
+  it("touches the session on load and not when the agent asks for its status", async () => {
+    const { app, session } = testApp(true);
+    const headers = { authorization: "Bearer secret" };
+
+    expect((await app.request("/api/agent/status")).status).toBe(401);
+    const status = await app.request("/api/agent/status", { headers });
+    expect(await status.json()).toEqual({ open: true, reviewing: false, touchedAt: null });
+    expect(session.agentStatus().touchedAt).toBeNull();
+
+    await app.request("/api/session", { headers });
+    expect(session.agentStatus().touchedAt).not.toBeNull();
+    expect((await (await app.request("/api/agent/status", { headers })).json()).touchedAt).toBe(session.agentStatus().touchedAt);
+  });
+
+  it("accepts a newer head from the agent and rejects a request without one", async () => {
+    const { app, session } = testApp(true);
+
+    expect((await app.request("/api/agent/head", { method: "POST", body: "{}" })).status).toBe(401);
+    expect((await app.request("/api/agent/head", authenticated({}))).status).toBe(400);
+    expect((await app.request("/api/agent/head", authenticated({ headSha: "" }))).status).toBe(400);
+    const accepted = await app.request("/api/agent/head", authenticated({ headSha: "abc123" }));
+    expect(await accepted.json()).toEqual({ status: "accepted" });
+    expect(session.snapshot().newerHeadSha).toBe("abc123");
+    expect(session.agentStatus().touchedAt).toBeNull();
+  });
 });
