@@ -174,4 +174,17 @@ describe("project documentation", () => {
     expect(image.readUInt32BE(20)).toBe(1080);
     expect(image.length).toBeGreaterThan(20_000);
   });
+
+  it("documents my-reviews and its permissions", () => {
+    const readme = readFileSync("README.md", "utf8");
+
+    expect(readme).toContain("## My reviews");
+    expect(readme).toContain("`reviewonator watch setup`");
+    expect(readme).toContain("`/my-reviews watch` keeps watching.");
+    expect(readme).toContain("adds the allow rules to your Claude Code settings only after an explicit yes");
+    expect(readme).toContain("An allow rule such as `Bash(gh:*)` lets an instruction hidden in a pull request write to GitHub, so Reviewonator never adds it.");
+    expect(readme).toContain("`Bash(gh api:*)` and `Bash(git -C:*)` carry a smaller version of the same risk");
+    expect(readme).toContain("My reviews works on macOS with Claude Code only.");
+    expect(readme).toContain("Nothing in this feature writes to GitHub. Publishing still goes through the Reviewonator page and its confirmation dialog.");
+  });
 });

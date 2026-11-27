@@ -87,11 +87,12 @@ If Reviewonator is installed with Homebrew, the script removes that installation
 
 ### Setup
 
-`reviewonator setup` first requires an explicit multi-select choice for Claude Code, Codex, or both. It never chooses an agent integration silently. It then asks which language the agent should use for comments published to GitHub and for private reviewer notes. Both language choices default to English. Last, it asks for the default [review mode](#review-modes), full or early; full is the default. It installs:
+`reviewonator setup` first requires an explicit multi-select choice for Claude Code, Codex, or both. It never chooses an agent integration silently. It then asks which language the agent should use for comments published to GitHub and for private reviewer notes. Both language choices default to English. Next, it asks for the default [review mode](#review-modes), full or early; full is the default. With Claude Code selected, it can finally set up [My reviews](#my-reviews) for a repository. It installs:
 
 - the Claude Code skill in `~/.claude/skills/reviewonator`, when selected;
 - the Codex skill in `~/.agents/skills/reviewonator`, when selected;
-- the `rr` alias next to each selected skill; `/rr` and `$rr` start the same review as `/reviewonator` and `$reviewonator`.
+- the `rr` alias next to each selected skill; `/rr` and `$rr` start the same review as `/reviewonator` and `$reviewonator`;
+- the `my-reviews` skill and its `my-rr` alias, for Claude Code only.
 
 If you already have your own `rr` skill, setup keeps it and skips the alias.
 
@@ -173,6 +174,21 @@ Click **+** beside a diff line, write your comment, and choose **Add comment** t
 You can start a private live discussion either on an AI finding or on any diff line. The open workspace sends your message to the agent, shows its answer in place, and stays open for follow-up rounds. In early mode, your messages wait until the agent's findings arrive. These discussions are never published directly to GitHub.
 
 The review summary is optional for every event, including **Approve** and **Request changes**.
+
+## My reviews
+
+`/my-reviews` lists the pull requests that need your review, grouped by rules you choose, one table per group with the number, title, author, and a one-sentence summary. A group such as "Worth another look" also shows why a pull request came back, for example that a comment of yours is outdated or a file you commented on changed. `/my-rr` is the short alias. Pick a pull request from the list and the agent starts a normal review in Reviewonator. Pass `owner/repo` to show one repository. The same list is available in a terminal with `reviewonator inbox`.
+
+Run `reviewonator watch setup` once for each repository. It is interactive: it reads the repository's branches, labels, and recent merged pull requests, proposes groups, and asks about each one (a dialog, a reminder, an automatic review, opening the browser). It saves your answers in `~/.config/reviewonator/config.json`, where you can edit anything the wizard does not ask. `reviewonator setup` offers the same wizard at its end until one repository is watched.
+
+`/my-reviews watch` keeps watching. It runs inside your Claude Code session, which needs the Monitor tool, and checks GitHub every few minutes. When a pull request needs you, it shows a macOS dialog with **Later**, **Review**, and **Open**. The review agents are started by that session, so ask the session to stop watching and it stops. Reviews already running finish on their own.
+
+A group can also review automatically: the agent reviews the pull request in the background and keeps the Reviewonator page ready for you, without opening the browser unless you asked for that. Automatic reviews, and the **Review** button in a dialog, start a review agent that needs some Claude Code permissions, such as `Bash(gh api:*)` and `Bash(git -C:*)`. The wizard shows the exact list and adds the allow rules to your Claude Code settings only after an explicit yes; the default answer is no, and without the rules automatic reviews stay off.
+
+> [!WARNING]
+> An allow rule such as `Bash(gh:*)` lets an instruction hidden in a pull request write to GitHub, so Reviewonator never adds it. `Bash(gh api:*)` and `Bash(git -C:*)` carry a smaller version of the same risk: a pull request can contain hidden instructions, and a review agent could misuse these rules. Add them only if you accept that.
+
+My reviews works on macOS with Claude Code only. Elsewhere, and with Codex alone, only the list is available. Nothing in this feature writes to GitHub. Publishing still goes through the Reviewonator page and its confirmation dialog.
 
 ## Project review rules
 

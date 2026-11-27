@@ -95,6 +95,12 @@ Publication requires a separate confirmation checkbox. Closing the dialog or can
 
 ![Final Reviewonator publication confirmation](assets/reviewonator-overview.png)
 
+## See which pull requests need you
+
+`/my-reviews` (or `/my-rr`) lists the pull requests that need your review, in the groups that `reviewonator watch setup` proposed and you approved: for example "Awaiting your review", release or hotfix pull requests, and "Worth another look" for reviewed pull requests whose comment of yours is outdated or whose commented file changed. Pick one and the agent starts a review.
+
+`/my-reviews watch` keeps watching from your Claude Code session. It shows a macOS dialog with **Later**, **Review**, and **Open**, can remind you again, and can review automatically in the background so the Reviewonator page is ready when you open it. A pull request that is closed or merged meanwhile is dropped. This needs macOS and Claude Code, and it never writes to GitHub: you still publish from the Reviewonator page after its confirmation dialog.
+
 ## Use the same workflow with Claude Code or Codex
 
-`reviewonator setup` can target Claude Code, Codex, or both. It also configures the language used for public comments, the separate language used for private reviewer notes, both English by default, and the default review mode, full or early. `reviewonator update` keeps these choices, asks once for the review mode when none is saved yet, and refreshes the installed skills. The review schema and human confirmation flow remain the same across supported agents.
+`reviewonator setup` can target Claude Code, Codex, or both. It also configures the language used for public comments, the separate language used for private reviewer notes, both English by default, and the default review mode, full or early. `reviewonator update` keeps these choices, asks once for the review mode when none is saved yet, and refreshes the installed skills, including `my-reviews` and `my-rr` for Claude Code. The review schema and human confirmation flow remain the same across supported agents.

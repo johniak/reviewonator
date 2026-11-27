@@ -2,6 +2,15 @@
 
 Each release's notes on GitHub come from its section below. Releases before 0.11.0 are listed on the [releases page](https://github.com/johniak/reviewonator/releases).
 
+## Unreleased
+
+### Added
+
+- **My reviews.** `/my-reviews` (and the short `/my-rr`) lists the pull requests that need your review, grouped by rules you choose, and `reviewonator inbox` shows the same list in a terminal. `reviewonator watch setup` proposes the groups for a repository from its branches, labels, and recent pull requests; `reviewonator setup` offers it too.
+- `/my-reviews watch` keeps watching from your Claude Code session. It shows a macOS dialog when a pull request needs you, can remind you again, and can start a review in the background. It works on macOS with Claude Code only and never writes to GitHub.
+- Automatic reviews need Claude Code allow rules such as `Bash(gh api:*)`. The wizard adds them to your settings only after an explicit yes and warns that a pull request can hide instructions that misuse them.
+- Homebrew and install-script users get the new skills on the next `reviewonator update` or the next review command.
+
 ## 0.14.1 - 2026-11-23
 
 ### Changed
