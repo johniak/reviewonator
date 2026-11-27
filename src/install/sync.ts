@@ -1,9 +1,9 @@
 import { readConfig, targetLabels, writeConfig, type InstallConfig, type Target } from "./config";
 import { deriveLegacyConfig } from "./legacy";
-import { aliasDirectory, isCurrent, readSkillMarker, skillDirectory, writeAlias, writeSkill, type SkillFile } from "./skill";
+import { aliasDirectory, isCurrent, myReviewsAliasDirectory, myReviewsDirectory, readSkillMarker, skillDirectory, writeAlias, writeSkill, type SkillFile } from "./skill";
 
 export type SyncResult = { updated: Target[]; migrated: boolean; warnings: string[] };
-export type SyncContext = { env: NodeJS.ProcessEnv; files: SkillFile[]; aliasFiles: SkillFile[]; version: string };
+export type SyncContext = { env: NodeJS.ProcessEnv; files: SkillFile[]; aliasFiles: SkillFile[]; myReviewsFiles: SkillFile[]; myReviewsAliasFiles: SkillFile[]; version: string };
 
 const NOTHING_FOUND = "No Reviewonator skill was found. Run reviewonator setup, and pass --claude-skill-dir or --codex-skill-dir if your skill lives in a custom directory.";
 
@@ -50,19 +50,30 @@ export async function syncSkills(context: SyncContext): Promise<SyncResult> {
     }
     const alias = aliasDirectory(root);
     try {
-      await syncAlias(alias, context);
+      await syncAlias(alias, context.aliasFiles, context);
     } catch (error) {
       result.warnings.push(`Could not update the ${targetLabels[target]} rr alias at ${alias}: ${messageOf(error)}`);
+    }
+    if (target !== "claude") continue;
+    for (const [directory, files, label] of [
+      [myReviewsDirectory(root), context.myReviewsFiles, "my-reviews skill"],
+      [myReviewsAliasDirectory(root), context.myReviewsAliasFiles, "my-rr alias"],
+    ] as const) {
+      try {
+        await syncAlias(directory, files, context);
+      } catch (error) {
+        result.warnings.push(`Could not update the ${targetLabels[target]} ${label} at ${directory}: ${messageOf(error)}`);
+      }
     }
   }
   return result;
 }
 
-/** A user's own `rr` skill is theirs to keep, so every run skips it without a warning. */
-async function syncAlias(directory: string, context: SyncContext): Promise<void> {
+/** A user's own `rr`, `my-reviews` or `my-rr` skill is theirs to keep, so every run skips it without a warning. */
+async function syncAlias(directory: string, files: SkillFile[], context: SyncContext): Promise<void> {
   const marker = await readSkillMarker(directory);
   if (marker && !marker.managed) return;
-  if (!isCurrent(marker, context.version)) await writeAlias(directory, context.aliasFiles, context.version);
+  if (!isCurrent(marker, context.version)) await writeAlias(directory, files, context.version);
 }
 
 export function skillUpdateHint(result: SyncResult): string | null {

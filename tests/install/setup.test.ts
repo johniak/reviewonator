@@ -45,6 +45,9 @@ const files: SkillFile[] = [
 ];
 const aliasFiles: SkillFile[] = [{ path: "SKILL.md", content: "---\nname: rr\n---\n\nFollow the reviewonator skill.\n" }];
 
+const myReviewsFiles: SkillFile[] = [{ path: "SKILL.md", content: "---\nname: my-reviews\n---\n\nList my reviews.\n" }];
+const myReviewsAliasFiles: SkillFile[] = [{ path: "SKILL.md", content: "---\nname: my-rr\n---\n\nFollow the my-reviews skill.\n" }];
+
 class ScriptedPrompter implements Prompter {
   readonly questions: string[] = [];
 
@@ -76,6 +79,8 @@ async function setupFixture() {
     env: { ...env, ...extraEnv },
     files,
     aliasFiles,
+    myReviewsFiles,
+    myReviewsAliasFiles,
     version: "0.8.0",
     interactive,
     prompter,
@@ -403,6 +408,8 @@ describe("reviewonator setup", () => {
     expect(fixture.lines.filter((line) => line.startsWith("Installed "))).toEqual([
       `Installed Claude Code skill: ${join(fixture.claudeRoot, "reviewonator")}`,
       `Installed Claude Code rr alias: ${join(fixture.claudeRoot, "rr")}`,
+      `Installed Claude Code my-reviews skill: ${join(fixture.claudeRoot, "my-reviews")}`,
+      `Installed Claude Code my-rr alias: ${join(fixture.claudeRoot, "my-rr")}`,
     ]);
   });
 
@@ -417,6 +424,63 @@ describe("reviewonator setup", () => {
       expect(await readSkillMarker(alias)).toEqual({ managed: true, version: "0.8.0" });
       expect(fixture.lines).toContain(`Installed ${label} rr alias: ${alias}`);
     }
+  });
+
+  it("installs my-reviews and my-rr for the claude target", async () => {
+    const fixture = await setupFixture();
+
+    await runSetup({ targets: "claude" }, fixture.context(new ScriptedPrompter(), false));
+
+    expect(await readFile(join(fixture.claudeRoot, "my-reviews", "SKILL.md"), "utf8")).toBe(myReviewsFiles[0].content);
+    expect(await readFile(join(fixture.claudeRoot, "my-rr", "SKILL.md"), "utf8")).toBe(myReviewsAliasFiles[0].content);
+    expect(await readSkillMarker(join(fixture.claudeRoot, "my-reviews"))).toEqual({ managed: true, version: "0.8.0" });
+    expect(await readSkillMarker(join(fixture.claudeRoot, "my-rr"))).toEqual({ managed: true, version: "0.8.0" });
+  });
+
+  it("installs neither my-reviews skill for the codex target", async () => {
+    const fixture = await setupFixture();
+
+    await runSetup({ targets: "codex" }, fixture.context(new ScriptedPrompter(), false));
+
+    expect(await readSkillMarker(join(fixture.codexRoot, "my-reviews"))).toBeNull();
+    expect(await readSkillMarker(join(fixture.codexRoot, "my-rr"))).toBeNull();
+    expect(await readSkillMarker(join(fixture.claudeRoot, "my-reviews"))).toBeNull();
+  });
+
+  it("installs the my-reviews skills only under the Claude root when both targets are selected", async () => {
+    const fixture = await setupFixture();
+
+    await runSetup({ targets: "claude,codex" }, fixture.context(new ScriptedPrompter(), false));
+
+    expect(await readSkillMarker(join(fixture.claudeRoot, "my-reviews"))).not.toBeNull();
+    expect(await readSkillMarker(join(fixture.claudeRoot, "my-rr"))).not.toBeNull();
+    expect(await readSkillMarker(join(fixture.codexRoot, "my-reviews"))).toBeNull();
+    expect(await readSkillMarker(join(fixture.codexRoot, "my-rr"))).toBeNull();
+  });
+
+  it("removes the my-reviews skills when the claude target is dropped", async () => {
+    const fixture = await setupFixture();
+    await runSetup({ targets: "claude,codex" }, fixture.context(new ScriptedPrompter(), false));
+
+    await runSetup({ targets: "codex" }, fixture.context(new ScriptedPrompter(), false));
+
+    expect(await readSkillMarker(join(fixture.claudeRoot, "my-reviews"))).toBeNull();
+    expect(await readSkillMarker(join(fixture.claudeRoot, "my-rr"))).toBeNull();
+    expect(fixture.lines).toContain(`Removed Claude Code my-reviews skill: ${join(fixture.claudeRoot, "my-reviews")}`);
+    expect(fixture.lines).toContain(`Removed Claude Code my-rr alias: ${join(fixture.claudeRoot, "my-rr")}`);
+  });
+
+  it("keeps a user's own my-reviews skill and says so", async () => {
+    const fixture = await setupFixture();
+    const own = join(fixture.claudeRoot, "my-reviews");
+    await mkdir(own, { recursive: true });
+    await writeFile(join(own, "SKILL.md"), "user-owned");
+
+    await runSetup({ targets: "claude" }, fixture.context(new ScriptedPrompter(), false));
+
+    expect(await readFile(join(own, "SKILL.md"), "utf8")).toBe("user-owned");
+    expect(fixture.lines).toContain(`Kept your own skill at ${own}; the my-reviews skill was not installed.`);
+    expect(await readSkillMarker(join(fixture.claudeRoot, "my-rr"))).not.toBeNull();
   });
 
   it("keeps a user's own rr skill and still installs Reviewonator", async () => {

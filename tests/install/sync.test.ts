@@ -15,6 +15,8 @@ const files: SkillFile[] = [
   },
 ];
 const aliasFiles: SkillFile[] = [{ path: "SKILL.md", content: "---\nname: rr\n---\n\nVersion two alias.\n" }];
+const myReviewsFiles: SkillFile[] = [{ path: "SKILL.md", content: "---\nname: my-reviews\n---\n\nVersion two my-reviews.\n" }];
+const myReviewsAliasFiles: SkillFile[] = [{ path: "SKILL.md", content: "---\nname: my-rr\n---\n\nVersion two my-rr.\n" }];
 const germanFrench = { comments: "German", reviewerNotes: "French" };
 
 async function syncFixture() {
@@ -28,14 +30,16 @@ async function syncFixture() {
   };
   const claudeSkill = join(claudeRoot, "reviewonator");
   const claudeAlias = join(claudeRoot, "rr");
+  const claudeMyReviews = join(claudeRoot, "my-reviews");
+  const claudeMyAlias = join(claudeRoot, "my-rr");
   const config: InstallConfig = {
     version: 1,
     targets: ["claude"],
     skillRoots: { claude: claudeRoot },
     languages: germanFrench,
   };
-  const sync = (version = "0.8.0") => syncSkills({ env, files, aliasFiles, version });
-  return { root, env, claudeRoot, codexRoot, claudeSkill, claudeAlias, config, sync };
+  const sync = (version = "0.8.0") => syncSkills({ env, files, aliasFiles, myReviewsFiles, myReviewsAliasFiles, version });
+  return { root, env, claudeRoot, codexRoot, claudeSkill, claudeAlias, claudeMyReviews, claudeMyAlias, config, sync };
 }
 
 async function oldSkill(directory: string, marker: string) {
@@ -143,6 +147,47 @@ describe("syncSkills", () => {
 
     expect(await fixture.sync()).toEqual({ updated: [], migrated: false, warnings: [] });
     expect(await readSkillMarker(fixture.claudeAlias)).toEqual({ managed: true, version: "0.8.0" });
+  });
+
+  it("upgrades my-reviews and my-rr when they are older than the binary", async () => {
+    const fixture = await syncFixture();
+    await writeConfig(fixture.config, fixture.env);
+    await writeSkill(fixture.claudeSkill, files, { languages: germanFrench, mode: "full" }, "0.8.0");
+    for (const directory of [fixture.claudeMyReviews, fixture.claudeMyAlias]) {
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, ".reviewonator-managed"), "Installed by Reviewonator 0.7.0\n");
+      await writeFile(join(directory, "SKILL.md"), "Version one.\n");
+    }
+
+    expect(await fixture.sync()).toEqual({ updated: [], migrated: false, warnings: [] });
+    expect(await readFile(join(fixture.claudeMyReviews, "SKILL.md"), "utf8")).toBe(myReviewsFiles[0].content);
+    expect(await readFile(join(fixture.claudeMyAlias, "SKILL.md"), "utf8")).toBe(myReviewsAliasFiles[0].content);
+    expect(await readSkillMarker(fixture.claudeMyReviews)).toEqual({ managed: true, version: "0.8.0" });
+  });
+
+  it("adds missing my-reviews skills for the claude target only", async () => {
+    const fixture = await syncFixture();
+    await writeConfig({ ...fixture.config, targets: ["claude", "codex"], skillRoots: { claude: fixture.claudeRoot, codex: fixture.codexRoot } }, fixture.env);
+    await writeSkill(fixture.claudeSkill, files, { languages: germanFrench, mode: "full" }, "0.8.0");
+    await writeSkill(join(fixture.codexRoot, "reviewonator"), files, { languages: germanFrench, mode: "full" }, "0.8.0");
+
+    await fixture.sync();
+
+    expect(await readSkillMarker(fixture.claudeMyReviews)).toEqual({ managed: true, version: "0.8.0" });
+    expect(await readSkillMarker(fixture.claudeMyAlias)).toEqual({ managed: true, version: "0.8.0" });
+    expect(await readSkillMarker(join(fixture.codexRoot, "my-reviews"))).toBeNull();
+    expect(await readSkillMarker(join(fixture.codexRoot, "my-rr"))).toBeNull();
+  });
+
+  it("leaves a user's own my-reviews skill alone without a warning", async () => {
+    const fixture = await syncFixture();
+    await writeConfig(fixture.config, fixture.env);
+    await writeSkill(fixture.claudeSkill, files, { languages: germanFrench, mode: "full" }, "0.8.0");
+    await mkdir(fixture.claudeMyReviews, { recursive: true });
+    await writeFile(join(fixture.claudeMyReviews, "SKILL.md"), "user-owned");
+
+    expect(await fixture.sync()).toEqual({ updated: [], migrated: false, warnings: [] });
+    expect(await readFile(join(fixture.claudeMyReviews, "SKILL.md"), "utf8")).toBe("user-owned");
   });
 
   it("leaves a user's own rr skill alone without a warning", async () => {

@@ -25,6 +25,26 @@ export function aliasDirectory(root: string): string {
   return join(root, "rr");
 }
 
+/** The `my-reviews` skill, installed only for Claude Code. */
+export function myReviewsDirectory(root: string): string {
+  return join(root, "my-reviews");
+}
+
+/** The short `my-rr` skill next to `my-reviews`; it only points at `../my-reviews/SKILL.md`. */
+export function myReviewsAliasDirectory(root: string): string {
+  return join(root, "my-rr");
+}
+
+/** Removes the managed `my-reviews` and `my-rr` skills under a Claude skill root and logs each removal. */
+export async function removeMyReviews(label: string, root: string, log: (line: string) => void): Promise<void> {
+  for (const [directory, name] of [
+    [myReviewsDirectory(root), "my-reviews skill"],
+    [myReviewsAliasDirectory(root), "my-rr alias"],
+  ] as const) {
+    if (await removeSkill(directory) === "removed") log(`Removed ${label} ${name}: ${directory}`);
+  }
+}
+
 export function languageLine(languages: Languages): string {
   return `Review language configuration: write public pull request comments and the review summary in ${languages.comments}; write private reviewer explanations in ${languages.reviewerNotes}.`;
 }

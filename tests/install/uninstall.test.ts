@@ -38,6 +38,8 @@ async function uninstallFixture(kind: InstallMethod["kind"] = "script") {
   await writeSkill(join(codexRoot, "reviewonator"), files, { languages: english, mode: "full" }, "0.8.0");
   await writeAlias(join(claudeRoot, "rr"), aliasFiles, "0.8.0");
   await writeAlias(join(codexRoot, "rr"), aliasFiles, "0.8.0");
+  await writeAlias(join(claudeRoot, "my-reviews"), aliasFiles, "0.8.0");
+  await writeAlias(join(claudeRoot, "my-rr"), aliasFiles, "0.8.0");
   await writeConfig({
     version: 1,
     targets: ["claude", "codex"],
@@ -63,6 +65,8 @@ describe("reviewonator uninstall", () => {
 
     expect(await readSkillMarker(join(fixture.claudeRoot, "reviewonator"))).toBeNull();
     expect(await readSkillMarker(join(fixture.claudeRoot, "rr"))).toBeNull();
+    expect(await readSkillMarker(join(fixture.claudeRoot, "my-reviews"))).toBeNull();
+    expect(await readSkillMarker(join(fixture.claudeRoot, "my-rr"))).toBeNull();
     expect(await readSkillMarker(join(fixture.codexRoot, "reviewonator"))).toEqual({ managed: true, version: "0.8.0" });
     expect(await readSkillMarker(join(fixture.codexRoot, "rr"))).toEqual({ managed: true, version: "0.8.0" });
     expect(await exists(fixture.executablePath)).toBe(true);
@@ -72,6 +76,8 @@ describe("reviewonator uninstall", () => {
     expect(fixture.lines).toEqual([
       `Removed Claude Code skill: ${join(fixture.claudeRoot, "reviewonator")}`,
       `Removed Claude Code rr alias: ${join(fixture.claudeRoot, "rr")}`,
+      `Removed Claude Code my-reviews skill: ${join(fixture.claudeRoot, "my-reviews")}`,
+      `Removed Claude Code my-rr alias: ${join(fixture.claudeRoot, "my-rr")}`,
       "Kept Reviewonator executable because another installed integration still uses it.",
     ]);
   });

@@ -11,7 +11,7 @@ import {
   type Target,
 } from "./config";
 import type { InstallMethod } from "./install-method";
-import { aliasDirectory, readSkillMarker, removeSkill, skillDirectory } from "./skill";
+import { aliasDirectory, readSkillMarker, removeMyReviews, removeSkill, skillDirectory } from "./skill";
 
 export type UninstallOptions = { targets?: string };
 export type UninstallContext = {
@@ -44,6 +44,7 @@ export async function runUninstall(options: UninstallOptions, context: Uninstall
     if (outcome === "unmanaged") log(`Kept unmanaged skill: ${directory}`);
     const alias = aliasDirectory(rootOf(target));
     if (await removeSkill(alias) === "removed") log(`Removed ${targetLabels[target]} rr alias: ${alias}`);
+    if (target === "claude") await removeMyReviews(targetLabels.claude, rootOf(target), log);
   }
 
   if (config) {

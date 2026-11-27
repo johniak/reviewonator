@@ -10,7 +10,7 @@ import { BunCommandRunner, openBrowser } from "./platform/command";
 import { createApp } from "./server/app";
 import { FilePreferenceStore } from "./server/preferences";
 import { ReviewSession } from "./server/session";
-import { embeddedAliasFiles, embeddedSkillFiles } from "./install/embedded-skill";
+import { embeddedAliasFiles, embeddedMyReviewsAliasFiles, embeddedMyReviewsFiles, embeddedSkillFiles } from "./install/embedded-skill";
 import { createStdinPrompter } from "./install/prompt";
 import { runSetup } from "./install/setup";
 import { detectInstallMethod } from "./install/install-method";
@@ -113,6 +113,8 @@ async function main(): Promise<void> {
         env: process.env,
         files: embeddedSkillFiles,
         aliasFiles: embeddedAliasFiles,
+        myReviewsFiles: embeddedMyReviewsFiles,
+        myReviewsAliasFiles: embeddedMyReviewsAliasFiles,
         version: packageJson.version,
         interactive,
         prompter,
@@ -388,6 +390,8 @@ async function syncInstalledSkills(): Promise<SyncResult | null> {
     env: process.env,
     files: embeddedSkillFiles,
     aliasFiles: embeddedAliasFiles,
+    myReviewsFiles: embeddedMyReviewsFiles,
+    myReviewsAliasFiles: embeddedMyReviewsAliasFiles,
     version: packageJson.version,
   });
   for (const warning of result.warnings) process.stderr.write(`${warning}\n`);

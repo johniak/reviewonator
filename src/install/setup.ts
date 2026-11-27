@@ -16,8 +16,11 @@ import { deriveLegacyConfig } from "./legacy";
 import type { Prompter } from "./prompt";
 import {
   aliasDirectory,
+  myReviewsAliasDirectory,
+  myReviewsDirectory,
   readInstalledLanguages,
   readSkillMarker,
+  removeMyReviews,
   removeSkill,
   skillDirectory,
   writeAlias,
@@ -39,6 +42,8 @@ export type SetupContext = {
   env: NodeJS.ProcessEnv;
   files: SkillFile[];
   aliasFiles: SkillFile[];
+  myReviewsFiles: SkillFile[];
+  myReviewsAliasFiles: SkillFile[];
   version: string;
   interactive: boolean;
   prompter: Prompter;
@@ -114,6 +119,7 @@ export async function runSetup(options: SetupOptions, context: SetupContext): Pr
     installed.add(directory);
     context.log(`Installed ${targetLabels[target]} skill: ${directory}`);
     await installAlias(target, skillRoots[target], context);
+    if (target === "claude") await installMyReviews(skillRoots[target], context);
   }
   for (const target of existing?.targets ?? []) {
     const root = existing?.skillRoots[target];
@@ -123,6 +129,7 @@ export async function runSetup(options: SetupOptions, context: SetupContext): Pr
     if (await removeSkill(directory) === "removed") context.log(`Removed ${targetLabels[target]} skill: ${directory}`);
     const alias = aliasDirectory(root);
     if (await removeSkill(alias) === "removed") context.log(`Removed ${targetLabels[target]} rr alias: ${alias}`);
+    if (target === "claude") await removeMyReviews(targetLabels.claude, root, context.log);
   }
 
   const config: InstallConfig = {
@@ -163,6 +170,21 @@ async function installAlias(target: Target, root: string, context: SetupContext)
   }
   await writeAlias(alias, context.aliasFiles, context.version);
   context.log(`Installed ${targetLabels[target]} rr alias: ${alias}`);
+}
+
+async function installMyReviews(root: string, context: SetupContext): Promise<void> {
+  const label = targetLabels.claude;
+  for (const [directory, files, name] of [
+    [myReviewsDirectory(root), context.myReviewsFiles, "my-reviews skill"],
+    [myReviewsAliasDirectory(root), context.myReviewsAliasFiles, "my-rr alias"],
+  ] as const) {
+    if ((await readSkillMarker(directory))?.managed === false) {
+      context.log(`Kept your own skill at ${directory}; the ${name} was not installed.`);
+      continue;
+    }
+    await writeAlias(directory, files, context.version);
+    context.log(`Installed ${label} ${name}: ${directory}`);
+  }
 }
 
 async function promptLanguage(prompter: Prompter, label: string, fallback: string): Promise<string> {
