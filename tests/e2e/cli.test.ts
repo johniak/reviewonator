@@ -349,6 +349,23 @@ describe("Reviewonator CLI end-to-end", () => {
       });
     });
 
+    it("refuses to report a review whose session already finished", async () => {
+      const env = await watchEnv();
+      const startedAt = new Date(Date.now() - 10 * 60_000).toISOString();
+      await writeReviewRecord({
+        prUrl: reviewUrl, repo: "acme/widgets", number: 3, headSha: "head3", status: "started", openBrowser: false,
+        mode: "full", queuedAt: startedAt, startedAt,
+      }, env);
+      await writeLiveState({
+        prUrl: reviewUrl, baseUrl: "http://127.0.0.1:9", token: "t", pid: 1, startedAt: new Date().toISOString(), result: { status: "cancelled" },
+      }, env);
+      const failure = await run("bun", ["src/cli.ts", "watch", "report", reviewUrl, "--failed", "denied"], { cwd: process.cwd(), env })
+        .then(() => null, (error: { code: number; stderr: string }) => error);
+      expect(failure?.code).toBe(1);
+      expect(failure?.stderr).toBe(`The review of ${reviewUrl} already finished.\n`);
+      expect(await readReviewRecord(reviewUrl, env)).toMatchObject({ status: "started" });
+    });
+
     it("refuses to report a pull request without an automatic review", async () => {
       const env = await watchEnv();
       const failure = await run("bun", ["src/cli.ts", "watch", "report", reviewUrl, "--failed", "denied"], { cwd: process.cwd(), env })

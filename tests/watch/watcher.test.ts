@@ -3,18 +3,24 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { GitHubGateway, LoadedPullRequest, PublishedReview } from "../../src/github/client";
 import type { InstallConfig } from "../../src/install/config";
 import type { CommandRunner } from "../../src/platform/command";
+import { createApp } from "../../src/server/app";
 import { liveStateKey, writeLiveState, type LiveSessionState } from "../../src/server/live-state";
+import { ReviewSession } from "../../src/server/session";
 import { parseWatchConfig } from "../../src/watch/config";
 import { WatchGitHub } from "../../src/watch/github";
 import { requiredAllowRules } from "../../src/watch/permissions";
 import { readReviewRecord, writeReviewRecord, type ReviewRecord } from "../../src/watch/records";
 import { saveWatchState, type WatchState } from "../../src/watch/state";
 import { reportFailedReview, runWatch, type WatchDeps } from "../../src/watch/watcher";
+import { discussion, patch, pullRequest, review } from "../fixtures";
 
 const fixtureDir = resolve("tests/e2e/fixtures");
 const originalPath = process.env.PATH;
@@ -198,6 +204,39 @@ async function deadPid(): Promise<number> {
   const child = spawn("true");
   await new Promise((resolveExit) => child.once("exit", resolveExit));
   return child.pid!;
+}
+
+/** The pull request behind the real session; the watcher knows a session only by its live state. */
+class SessionGitHub implements GitHubGateway {
+  async verifyPrerequisites() {}
+  async loadPullRequest(): Promise<LoadedPullRequest> { return { pullRequest, patch, discussion, viewedFiles: [] }; }
+  async setFileViewed() {}
+  async getHeadSha() { return pullRequest.headRefOid; }
+  async loadFileContext() { return { oldContent: "", newContent: "" }; }
+  async publishReview(): Promise<PublishedReview> { throw new Error("Nothing is published in this test."); }
+}
+
+/** A live Reviewonator session for pull request `number`, served by the real app on 127.0.0.1 like the CLI does. */
+async function realSession(number: number) {
+  const session = new ReviewSession(pullRequest, patch, review, new SessionGitHub(), discussion, true);
+  const token = `token-${number}`;
+  const app = createApp({ html: "<html></html>", favicon: "<svg></svg>", token, session });
+  // Vitest runs on Node, where Bun.serve does not exist, so node:http hands each request to the app's fetch.
+  const server = createServer(async (incoming, outgoing) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of incoming) chunks.push(chunk as Buffer);
+    const response = await app.fetch(new Request(`http://127.0.0.1${incoming.url}`, {
+      method: incoming.method,
+      headers: Object.entries(incoming.headers).flatMap(([name, value]) => (typeof value === "string" ? [[name, value] as [string, string]] : [])),
+      body: chunks.length > 0 ? Buffer.concat(chunks) : undefined,
+    }));
+    outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+    outgoing.end(Buffer.from(await response.arrayBuffer()));
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  const { port } = server.address() as AddressInfo;
+  await writeLiveState(liveState(number, { baseUrl: `http://127.0.0.1:${port}`, token }), env);
+  return { session, close: () => new Promise<void>((closed) => server.close(() => closed())) };
 }
 
 const statePath = () => join(stateDir, "watch", "state.json");
@@ -564,6 +603,31 @@ describe("runWatch", () => {
     expect(existsSync(workDir)).toBe(true);
   });
 
+  it("follows a real Reviewonator session on 127.0.0.1: status, newer head, and cancel", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState(), env);
+    // Pull request 3 is untouched with a newer head, so its session is cancelled; the user opened pull request 1's.
+    const untouched = await realSession(3);
+    const touched = await realSession(1);
+    touched.session.touch();
+    await writeReviewRecord(record(3, { status: "ready", headSha: "old3", startedAt: ago(30), readyAt: ago(10) }), env);
+    await writeReviewRecord(record(1, { status: "ready", headSha: "old1", startedAt: ago(30), readyAt: ago(10) }), env);
+
+    await runWatch(deps({ fetch: globalThis.fetch }), { once: true, events: true });
+
+    expect(await untouched.session.waitForResult()).toEqual({ status: "cancelled" });
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "cancelled" });
+    expect(touched.session.isOpen).toBe(true);
+    expect(touched.session.snapshot().newerHeadSha).toBe("head1");
+    expect(await readReviewRecord(urlOf(1), env)).toMatchObject({ status: "ready", newerHeadNotified: "head1" });
+
+    // A review agent that gives up afterwards has its session cancelled by watch report.
+    await reportFailedReview(urlOf(1), "denied", env);
+    expect(await touched.session.waitForResult()).toEqual({ status: "cancelled" });
+    expect(await readReviewRecord(urlOf(1), env)).toMatchObject({ status: "failed", failure: "denied" });
+    await Promise.all([untouched.close(), touched.close()]);
+  });
+
   it("refuses a second watcher while the first is alive", async () => {
     await mkdir(join(stateDir, "watch"), { recursive: true });
     const lock = JSON.stringify({ pid: process.ppid, startedAt: ago(60) });
@@ -630,6 +694,52 @@ describe("runWatch", () => {
     clock = new Date(start.getTime() + 5 * 60_000);
     await runWatch(deps({ runner }), { once: true, events: true });
     expect(dialogs()).toHaveLength(1);
+  });
+
+  it("cancels the open session of a reported review, so /rr can start a new one", async () => {
+    await writeReviewRecord(record(3, { status: "started", startedAt: ago(10) }), env);
+    await writeLiveState(liveState(3, { startedAt: ago(5) }), env);
+    const server = sessionServer({ open: true, reviewing: true, touchedAt: null });
+
+    await reportFailedReview(urlOf(3), "Bash(gh pr diff) was denied.", env, server.fetch);
+
+    expect(server.requests).toEqual([{ method: "POST", url: "http://127.0.0.1:4555/api/cancel", authorization: "Bearer tok-3", body: {} }]);
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "failed", failure: "Bash(gh pr diff) was denied.", failureShown: false });
+  });
+
+  it("reports a review whose session does not answer the cancel", async () => {
+    await writeReviewRecord(record(3, { status: "started", startedAt: ago(10) }), env);
+    await writeLiveState(liveState(3, { startedAt: ago(5) }), env);
+
+    await reportFailedReview(urlOf(3), "denied", env, sessionServer("down").fetch);
+
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "failed", failure: "denied" });
+  });
+
+  it("leaves a session alone that started before the reported review", async () => {
+    await writeReviewRecord(record(3, { status: "started", startedAt: ago(10) }), env);
+    await writeLiveState(liveState(3, { startedAt: ago(30) }), env);
+    const server = sessionServer({ open: true, reviewing: false, touchedAt: ago(20) });
+
+    await reportFailedReview(urlOf(3), "denied", env, server.fetch);
+
+    expect(server.requests).toEqual([]);
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "failed" });
+  });
+
+  it.each([
+    ["its session saved a result", { status: "started" as const }, { status: "published" as const, review: { id: 1, url: "https://github.com/acme/widgets/pull/3#r", state: "COMMENTED" as const } }],
+    ["the watcher finished it", { status: "finished" as const }, undefined],
+  ])("refuses to report a review that already finished: %s", async (_name, overrides, result) => {
+    const finished = record(3, { startedAt: ago(10), ...overrides });
+    await writeReviewRecord(finished, env);
+    if (result) await writeLiveState(liveState(3, { startedAt: ago(5), result }), env);
+    const server = sessionServer({ open: false, reviewing: false, touchedAt: null });
+
+    await expect(reportFailedReview(urlOf(3), "denied", env, server.fetch)).rejects.toThrow(`The review of ${urlOf(3)} already finished.`);
+
+    expect(server.requests).toEqual([]);
+    expect(await readReviewRecord(urlOf(3), env)).toEqual(finished);
   });
 
   it("reports that no automatic review exists for a pull request without a record", async () => {

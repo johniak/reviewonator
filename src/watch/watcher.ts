@@ -73,10 +73,27 @@ export async function runWatch(deps: WatchDeps, options: WatchOptions = {}): Pro
   }
 }
 
-/** Run by a review agent that cannot finish; the next check shows the failed dialog. */
-export async function reportFailedReview(prUrl: string, reason: string, env: NodeJS.ProcessEnv): Promise<void> {
+/**
+ * `watch report`, run for a review agent that cannot finish; the next check shows the failed dialog. A session the
+ * agent left open is cancelled first, so the dialog's /rr can start a new one and automatic reviews are not held back.
+ */
+export async function reportFailedReview(prUrl: string, reason: string, env: NodeJS.ProcessEnv, fetchSession: typeof fetch = fetch): Promise<void> {
   const record = await readReviewRecord(prUrl, env);
   if (!record) throw new Error(`No automatic review was found for ${prUrl}.`);
+  const finished = new Error(`The review of ${prUrl} already finished.`);
+  if (record.status === "finished" || record.status === "cancelled") throw finished;
+  const live = await readLiveState(prUrl, env).catch(() => null);
+  // A session that started before this review is the user's own, never the agent's.
+  const own = live && !(record.startedAt !== undefined && Date.parse(live.startedAt) < Date.parse(record.startedAt));
+  if (own && live.result) throw finished;
+  if (own) {
+    await fetchSession(new URL("/api/cancel", live.baseUrl), {
+      method: "POST",
+      headers: { authorization: `Bearer ${live.token}`, "content-type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(5 * SESSION_TIMEOUT_MS),
+    }).catch(() => undefined);
+  }
   await writeReviewRecord({ ...record, status: "failed", failure: reason, failureShown: false }, env);
 }
 
