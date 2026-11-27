@@ -106,23 +106,16 @@ const skillText = (root: string) => readFile(join(root, "reviewonator", "SKILL.m
 const languagesIn = (comments: string, reviewer: string) =>
   `review summary in ${comments}; write private reviewer explanations in ${reviewer}.`;
 
-/** Setup offers my-reviews until a repository is watched, so an existing config watches one unless a test says otherwise. */
-async function existingConfig(
-  fixture: Awaited<ReturnType<typeof setupFixture>>,
-  options: { watching?: boolean } = {},
-): Promise<InstallConfig> {
+/** A saved configuration that watches no repository, so a setup that still offered my-reviews would ask. */
+async function existingConfig(fixture: Awaited<ReturnType<typeof setupFixture>>): Promise<InstallConfig> {
   await runSetup(
     { targets: "claude,codex", commentLanguage: "German", reviewerLanguage: "French", mode: "full" },
     fixture.context(new ScriptedPrompter(), false),
   );
-  if (options.watching !== false) await watchRepository(fixture);
   return (await readConfig(fixture.env))!;
 }
 
-async function watchRepository(fixture: Awaited<ReturnType<typeof setupFixture>>): Promise<void> {
-  const config = (await readConfig(fixture.env))!;
-  await writeConfig({ ...config, watch: parseWatchConfig({ repositories: { "a/b": {} } }) }, fixture.env);
-}
+const firstInstall = { targets: "claude,codex", commentLanguage: "German", reviewerLanguage: "French", mode: "full" };
 
 describe("reviewonator setup", () => {
   it("prompts for targets and both languages on first interactive setup", async () => {
@@ -243,7 +236,6 @@ describe("reviewonator setup", () => {
   it("asks only the mode question when the saved configuration has no mode", async () => {
     const fixture = await setupFixture();
     await runSetup({ targets: "claude,codex", commentLanguage: "German", reviewerLanguage: "French" }, fixture.context(new ScriptedPrompter(), false));
-    await watchRepository(fixture);
     const prompter = new ScriptedPrompter(["2"]);
 
     await runSetup({}, fixture.context(prompter));
@@ -341,6 +333,19 @@ describe("reviewonator setup", () => {
     expect(await readSkillMarker(join(fixture.codexRoot, "rr"))).toBeNull();
     expect(fixture.lines).toContain(`Removed Codex skill: ${join(fixture.codexRoot, "reviewonator")}`);
     expect(fixture.lines).toContain(`Removed Codex rr alias: ${join(fixture.codexRoot, "rr")}`);
+  });
+
+  it("adopts a v0.7 install interactively with only the mode question, as reviewonator update does", async () => {
+    const fixture = await setupFixture();
+    const legacy = join(fixture.claudeRoot, "reviewonator");
+    await mkdir(legacy, { recursive: true });
+    await writeFile(join(legacy, ".reviewonator-managed"), "Installed by Reviewonator\n");
+    await writeFile(join(legacy, "SKILL.md"), files[0].content);
+    const prompter = new ScriptedPrompter(["1"]);
+
+    await runSetup({}, fixture.context(prompter));
+
+    expect(prompter.questions).toEqual([MODE_PROMPT]);
   });
 
   it("adopts a v0.7 install without prompting again", async () => {
@@ -496,12 +501,11 @@ describe("reviewonator setup", () => {
     expect(fixture.lines).toContain(`Kept your own skill at ${own}; the rr alias was not installed.`);
   });
 
-  it("runs the my-reviews setup at the end when the answer is yes, and offers it only until a repository is watched", async () => {
+  it("runs the my-reviews setup at the end of a first setup when the answer is yes", async () => {
     const fixture = await setupFixture();
-    await existingConfig(fixture, { watching: false });
     const prompter = new ScriptedPrompter(["y", ""]);
 
-    await runSetup({}, fixture.context(prompter));
+    await runSetup(firstInstall, fixture.context(prompter));
 
     // Off macOS the wizard asks only whether to use the proposed groups, for the repository of the current directory.
     expect(prompter.questions).toEqual([OFFER, "Use these groups? [Y/n] "]);
@@ -509,11 +513,23 @@ describe("reviewonator setup", () => {
     const config = await readConfig(fixture.env);
     expect(config).toMatchObject({ targets: ["claude", "codex"], languages: { comments: "German", reviewerNotes: "French" }, mode: "full" });
     expect(config?.watch?.repositories["acme/widgets"]?.rules.map((rule) => rule.name)).toEqual(["Awaiting your review", "No reviewer requested"]);
+  });
 
-    // The setup that reviewonator update runs, for example, asks nothing more.
+  it("offers my-reviews only on a first setup and with --reconfigure, never in the setup an update runs", async () => {
+    const fixture = await setupFixture();
+    const first = new ScriptedPrompter([""]);
+    await runSetup(firstInstall, fixture.context(first));
+    expect(first.questions).toEqual([OFFER]);
+
+    // No repository is watched yet, and the setup that reviewonator update runs still asks nothing.
     const again = new ScriptedPrompter();
     await runSetup({}, fixture.context(again));
     expect(again.questions).toEqual([]);
+    expect((await readConfig(fixture.env))?.watch).toBeUndefined();
+
+    const reconfigured = new ScriptedPrompter(["", "", "", "", ""]);
+    await runSetup({ reconfigure: true }, fixture.context(reconfigured));
+    expect(reconfigured.questions.at(-1)).toBe(OFFER);
   });
 
   it("does not offer my-reviews without the Claude Code target", async () => {
@@ -528,11 +544,10 @@ describe("reviewonator setup", () => {
 
   it("keeps a finished setup when the my-reviews setup fails", async () => {
     const fixture = await setupFixture();
-    await existingConfig(fixture, { watching: false });
     process.env.REVIEWONATOR_TEST_GH_FAIL = "1";
     const prompter = new ScriptedPrompter(["y", "acme/widgets"]);
 
-    await runSetup({}, fixture.context(prompter));
+    await runSetup(firstInstall, fixture.context(prompter));
 
     expect(prompter.questions).toEqual([OFFER, "Repository to watch (owner/repo): "]);
     // Several reads run at once, so whichever gh call fails first names itself.

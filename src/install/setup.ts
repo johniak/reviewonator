@@ -144,9 +144,9 @@ export async function runSetup(options: SetupOptions, context: SetupContext): Pr
   context.log(`GitHub comment language: ${languages.comments}`);
   context.log(`Private reviewer note language: ${languages.reviewerNotes}`);
   context.log(mode ? `Default review mode: ${mode === "early" ? "Early" : "Full"}` : MODE_HINT);
-  // Offered until a repository is watched, so a setup that an update runs does not ask again every time.
-  const watching = Object.keys(existing?.watch?.repositories ?? {}).length > 0;
-  if (context.interactive && targets.includes("claude") && (!watching || options.reconfigure)) await offerWatchSetup(context);
+  // Offered with the other questions: on a first install and with --reconfigure. The setup that reviewonator update runs
+  // always finds a config or an adopted v0.7 install, so an update never asks.
+  if (ask && targets.includes("claude")) await offerWatchSetup(context);
   return config;
 }
 
