@@ -215,7 +215,7 @@ describe("Reviewonator CLI end-to-end", () => {
         .then(() => null, (error: { code: number; stderr: string; stdout: string }) => error);
       expect(failure?.code).toBe(1);
       expect(failure?.stderr).toBe("reviewonator watch needs macOS and Claude Code.\n");
-      expect(failure?.stdout).toBe("");
+      expect(failure?.stdout).toBe(`${JSON.stringify({ event: "stopped", text: "reviewonator watch needs macOS and Claude Code." })}\n`);
     });
 
     it("prints event lines while it watches and releases its lock when stopped", async () => {
@@ -263,9 +263,11 @@ describe("Reviewonator CLI end-to-end", () => {
       expect(JSON.parse(await readFile(lock, "utf8"))).toMatchObject({ pid: child.pid });
 
       const second = await run("bun", ["src/cli.ts", "watch", "--events"], { cwd: process.cwd(), env: { ...env, PATH: `${bin}${delimiter}${env.PATH}` } })
-        .then(() => null, (error: { code: number; stderr: string }) => error);
+        .then(() => null, (error: { code: number; stderr: string; stdout: string }) => error);
       expect(second?.code).toBe(1);
-      expect(second?.stderr).toBe(`Another reviewonator watch is running (pid ${child.pid}). If it is not, delete ${lock}.\n`);
+      const refusal = `Another reviewonator watch is running (pid ${child.pid}). If it is not, delete ${lock}.`;
+      expect(second?.stderr).toBe(`${refusal}\n`);
+      expect(second?.stdout).toBe(`${JSON.stringify({ event: "stopped", text: refusal })}\n`);
 
       child.kill("SIGTERM");
       expect(await exit).toBe(0);

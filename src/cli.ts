@@ -182,7 +182,13 @@ async function main(): Promise<void> {
       return;
     }
     if (positionals.length !== 1) throw new Error(help);
-    await watch(values.events);
+    try {
+      await watch(values.events);
+    } catch (error) {
+      // The Monitor tool reads stdout only, so an agent learns why the watcher ended from this line.
+      if (values.events) process.stdout.write(`${JSON.stringify({ event: "stopped", text: error instanceof Error ? error.message : String(error) })}\n`);
+      throw error;
+    }
     return;
   }
 
