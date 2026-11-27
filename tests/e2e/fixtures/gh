@@ -34,10 +34,24 @@ case "$1" in
     case " $* " in
       *"ReviewonatorOpenPullRequests"*"cursor=CURSOR1"*) cat "$FIXTURE_DIR/watch/graphql-page2.json" ;;
       *"ReviewonatorOpenPullRequests"*) cat "$FIXTURE_DIR/watch/graphql-page1.json" ;;
-      *" user/teams"*) cat "$FIXTURE_DIR/watch/teams.json" ;;
-      *" user "*) cat "$FIXTURE_DIR/watch/user.json" ;;
+      *" user/teams"*)
+        if [ "${REVIEWONATOR_TEST_GH_TEAMS_FORBIDDEN:-}" = "1" ]; then
+          printf '%s\n' "gh: Resource not accessible by integration (HTTP 403)" >&2
+          exit 1
+        fi
+        cat "$FIXTURE_DIR/watch/teams.json"
+        ;;
+      *" user "*)
+        if [ "${REVIEWONATOR_TEST_GH_USER_MALFORMED:-}" = "1" ]; then printf '%s\n' '{"nope":1}'; exit 0; fi
+        cat "$FIXTURE_DIR/watch/user.json"
+        ;;
       *"/pulls/7/comments"*) cat "$FIXTURE_DIR/watch/pull-comments.json" ;;
-      *"/compare/aaa...bbb"*) cat "$FIXTURE_DIR/watch/compare.json" ;;
+      *"/compare/aaa...bbb"*)
+        if [ "${REVIEWONATOR_TEST_GH_COMPARE_MISSING:-}" = "1" ]; then
+          printf '%s\n' "gh: No commit found for SHA: aaa (HTTP 404)" >&2
+          exit 1
+        fi
+        cat "$FIXTURE_DIR/watch/compare.json" ;;
       *"repos/acme/widgets/branches"*) cat "$FIXTURE_DIR/watch/branches.json" ;;
       *"repos/acme/widgets/labels"*) cat "$FIXTURE_DIR/watch/labels.json" ;;
       *" repos/acme/widgets "*) cat "$FIXTURE_DIR/watch/repo.json" ;;

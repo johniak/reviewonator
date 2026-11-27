@@ -27,4 +27,9 @@ export type WatchedPullRequest = {
   ownReviews: OwnReview[];
 };
 
-export type Viewer = { login: string; teams: string[] };
+export type Viewer = {
+  login: string;
+  teams: string[];
+  /** True when GitHub refused to list the viewer's teams, so team requests cannot be matched. */
+  teamsUnavailable?: boolean;
+};

@@ -103,9 +103,17 @@ export class WatchGitHub {
   constructor(private readonly runner: CommandRunner) {}
 
   async viewer(): Promise<Viewer> {
-    const user = userSchema.parse(await this.json(["api", "user"]));
-    const teams = await this.pages("user/teams?per_page=100", teamSchema);
-    return { login: user.login, teams: teams.map((team) => `${team.organization.login}/${team.slug}`) };
+    const user = this.parse(userSchema, await this.json(["api", "user"]));
+    try {
+      const teams = await this.pages("user/teams?per_page=100", teamSchema);
+      return { login: user.login, teams: teams.map((team) => `${team.organization.login}/${team.slug}`) };
+    } catch (error) {
+      // A token without read:org cannot list teams; watching still works for direct requests.
+      if (error instanceof GitHubUnavailableError && /HTTP (403|404)/.test(error.message)) {
+        return { login: user.login, teams: [], teamsUnavailable: true };
+      }
+      throw error;
+    }
   }
 
   async openPullRequests(repo: string, viewerLogin: string): Promise<WatchedPullRequest[]> {
@@ -130,7 +138,14 @@ export class WatchGitHub {
   }
 
   async changedFiles(repo: string, baseSha: string, headSha: string): Promise<string[]> {
-    const pages = await this.slurp(`repos/${repo}/compare/${baseSha}...${headSha}?per_page=100`);
+    let pages: unknown[];
+    try {
+      pages = await this.slurp(`repos/${repo}/compare/${baseSha}...${headSha}?per_page=100`);
+    } catch (error) {
+      // A force-pushed or collected baseline commit is gone for good; retrying would never help.
+      if (error instanceof GitHubUnavailableError && /HTTP (404|422)/.test(error.message)) return [];
+      throw error;
+    }
     return pages.flatMap((page) => this.parse(compareSchema, page).files ?? []).map((file) => file.filename);
   }
 

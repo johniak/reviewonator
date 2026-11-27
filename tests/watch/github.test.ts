@@ -15,7 +15,9 @@ beforeEach(() => {
 
 afterEach(() => {
   process.env.PATH = originalPath;
-  delete process.env.REVIEWONATOR_TEST_GH_FAIL;
+  for (const name of ["FAIL", "TEAMS_FORBIDDEN", "COMPARE_MISSING", "USER_MALFORMED"]) {
+    delete process.env[`REVIEWONATOR_TEST_GH_${name}`];
+  }
 });
 
 /** Vitest runs on Node, where Bun.spawn does not exist, so the real `gh` fixture runs through child_process. */
@@ -94,5 +96,20 @@ describe("WatchGitHub", () => {
     process.env.REVIEWONATOR_TEST_GH_FAIL = "1";
     await expect(github().viewer()).rejects.toBeInstanceOf(GitHubUnavailableError);
     await expect(github().openPullRequests("acme/widgets", "me")).rejects.toBeInstanceOf(GitHubUnavailableError);
+  });
+
+  it("returns no teams and flags it when the token cannot read them", async () => {
+    process.env.REVIEWONATOR_TEST_GH_TEAMS_FORBIDDEN = "1";
+    expect(await github().viewer()).toEqual({ login: "me", teams: [], teamsUnavailable: true });
+  });
+
+  it("treats a baseline commit that no longer exists as no changed files", async () => {
+    process.env.REVIEWONATOR_TEST_GH_COMPARE_MISSING = "1";
+    expect(await github().changedFiles("acme/widgets", "aaa", "bbb")).toEqual([]);
+  });
+
+  it("throws GitHubUnavailableError for a malformed user response", async () => {
+    process.env.REVIEWONATOR_TEST_GH_USER_MALFORMED = "1";
+    await expect(github().viewer()).rejects.toBeInstanceOf(GitHubUnavailableError);
   });
 });
