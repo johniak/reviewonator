@@ -49,7 +49,7 @@ const AWAITING = "Awaiting your review";
 const MEMBERS = ["MEMBER", "OWNER", "COLLABORATOR"];
 const PUBLIC = "This repository is public, so automatic reviews run only for pull requests from members, owners, and collaborators.";
 const WARNING = "These rules apply to every Claude Code session, not only review agents. "
-  + "Bash(gh api:*) can also write to GitHub: approve, merge, comment, or change files. "
+  + "Bash(gh api:*) can also write to GitHub: approve, merge, comment, change files, or post any file from your disk. "
   + "A pull request can contain hidden instructions, so a review agent could be tricked into doing that. "
   + "Reviewonator never adds Bash(gh:*) or a bypass mode.";
 

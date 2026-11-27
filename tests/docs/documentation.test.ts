@@ -188,7 +188,9 @@ describe("project documentation", () => {
     expect(readme).not.toContain("until one repository is watched");
     expect(readme).toContain("adds the allow rules to your Claude Code settings only after an explicit yes");
     expect(readme).toContain("These allow rules apply to every Claude Code session, not only review agents.");
-    expect(readme).toContain("`Bash(gh api:*)` can also write to GitHub: approve, merge, comment, or change files.");
+    expect(readme).toContain("`Bash(gh api:*)` can also write to GitHub: approve, merge, comment, change files, or post any file from your disk.");
+    expect(readme).toContain("- `gh` reads such as `Bash(gh pr view:*)` and `Bash(gh pr diff:*)`;");
+    expect(readme).toContain("- `Bash(gh api:*)`, which a review needs to read review threads, and which can also write;");
     expect(readme).toContain("A pull request can contain hidden instructions, so a review agent could be tricked into doing that.");
     expect(readme).toContain("Reviewonator never adds `Bash(gh:*)` or a bypass mode.");
     expect(readme).toContain("Reviewonator never adds a `git` rule: it prepares the clone itself, and a review agent only reads it.");

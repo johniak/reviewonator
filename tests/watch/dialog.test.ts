@@ -71,7 +71,8 @@ describe("showGroupDialog", () => {
     const denied = { exitCode: 1, stderr: "52:281: execution error: Not authorized to send Apple events to System Events. (-1743)\nsecond line\n" };
     const failure = showGroupDialog(fakeRunner([denied]), "G", [item(1, "t")]);
     await expect(failure).rejects.toBeInstanceOf(DialogUnavailableError);
-    await expect(failure).rejects.toThrow(/^52:281: execution error: Not authorized to send Apple events to System Events\. \(-1743\)$/);
+    // The script offsets osascript puts first differ per script, so they are left out.
+    await expect(failure).rejects.toThrow(/^execution error: Not authorized to send Apple events to System Events\. \(-1743\)$/);
     await expect(showReadyDialog(fakeRunner([denied]), "o/r", 5)).rejects.toBeInstanceOf(DialogUnavailableError);
     await expect(showGroupDialog(fakeRunner([clicked("Choose…"), denied]), "G", [item(1, "a"), item(2, "b")])).rejects.toBeInstanceOf(DialogUnavailableError);
   });

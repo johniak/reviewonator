@@ -983,7 +983,8 @@ describe("Reviewonator CLI end-to-end", () => {
         stdio: ["ignore", "pipe", "pipe"],
       });
       activeChildren.add(child);
-      const exit = waitForExit(child);
+      // "close" waits for stderr to drain, which "exit" does not, so a refusal's message is complete.
+      const exit = new Promise<number | null>((closed) => child.once("close", closed));
       let stderr = "";
       child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
       const ready = new Promise<{ baseUrl: string; token: string }>((resolveReady, reject) => {

@@ -1046,12 +1046,14 @@ describe("runWatch", () => {
 
   it("says once that macOS does not let it show dialogs", async () => {
     await allowAutomaticReviews();
-    const denied = "52:281: execution error: Not authorized to send Apple events to System Events. (-1743)";
+    const denied = "execution error: Not authorized to send Apple events to System Events. (-1743)";
+    // osascript starts its message with offsets into the script, which differ from one dialog script to another.
+    const offsets = ["52:281: ", "61:290: "];
     const calls: string[] = [];
     const runner: CommandRunner = {
       async run(command) {
         calls.push(command);
-        return command === "osascript" ? { stdout: "", stderr: `${denied}\n`, exitCode: 1 } : { stdout: "", stderr: "", exitCode: 0 };
+        return command === "osascript" ? { stdout: "", stderr: `${offsets.shift()}${denied}\n`, exitCode: 1 } : { stdout: "", stderr: "", exitCode: 0 };
       },
     };
     const notice = JSON.stringify({

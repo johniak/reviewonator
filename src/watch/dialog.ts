@@ -33,7 +33,7 @@ export class DialogUnavailableError extends Error {}
 /**
  * Runs one osascript program. A Cancel button (error -128), an Apple event timeout (-1712, an unanswered list picker),
  * a kill, or an abort is `undefined`, the same as Later; any other error is a `DialogUnavailableError` with the first
- * line of what osascript said.
+ * line of what osascript said, without its script offsets.
  */
 async function osascript(runner: CommandRunner, script: string, args: string[]): Promise<CommandResult | undefined> {
   let result: CommandResult;
@@ -43,7 +43,8 @@ async function osascript(runner: CommandRunner, script: string, args: string[]):
     return undefined;
   }
   if (result.exitCode === 0) return result;
-  const reason = result.stderr.trim().split("\n")[0]!.trim();
+  // The offsets into the script that osascript puts first, such as `52:281: `, differ per script and would repeat the notice.
+  const reason = result.stderr.trim().split("\n")[0]!.trim().replace(/^\d+:\d+: /, "");
   // The timeout kills osascript, which then exits without a word.
   if (!reason || /\((-128|-1712)\)$/.test(reason)) return undefined;
   throw new DialogUnavailableError(reason);
