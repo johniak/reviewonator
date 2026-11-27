@@ -40,6 +40,9 @@ const auto = (items: InboxItem[], overrides: Partial<GroupSettings> = {}) => gro
 
 const inbox = (groups: InboxGroup[], repo = REPO): Inbox => ({ repo, configured: true, groups });
 
+/** Pull requests listed in a group without dialogs or automatic reviews, so their queued reviews stay queued. */
+const listed = (...numbers: number[]) => ({ inboxes: [inbox([group("Listed", numbers.map((number) => item(number)), { notify: "none" })])] });
+
 function config(overrides: Partial<WatchConfig> = {}): WatchConfig {
   return { pollMinutes: 5, maxConcurrentReviews: 1, readyExpiresHours: 24, repositories: {}, ...overrides };
 }
@@ -436,16 +439,16 @@ describe("queue", () => {
       record(4, { queuedAt: ago(20) }),
     ];
 
-    const limited = tick({ openPrUrls: open, records, config: config({ maxConcurrentReviews: 1 }) });
+    const limited = tick({ ...listed(1, 2, 3, 4), openPrUrls: open, records, config: config({ maxConcurrentReviews: 1 }) });
     expect(limited.actions).toEqual([]);
 
-    const { actions } = tick({ openPrUrls: open, records, config: config({ maxConcurrentReviews: 2 }) });
+    const { actions } = tick({ ...listed(1, 2, 3, 4), openPrUrls: open, records, config: config({ maxConcurrentReviews: 2 }) });
     expect(actions).toEqual([{ kind: "startReview", record: { ...records[2]!, status: "started", startedAt: now.toISOString() } }]);
   });
 
   it("does not start a review while the user has a live session for the pull request", () => {
     const records = [record(1, { queuedAt: ago(30) }), record(2, { queuedAt: ago(10) })];
-    const { actions } = tick({ openPrUrls: new Set([urlOf(1), urlOf(2)]), records, sessions: [session(1)] });
+    const { actions } = tick({ ...listed(1, 2), records, sessions: [session(1)] });
 
     expect(actions).toEqual([{ kind: "startReview", record: { ...records[1]!, status: "started", startedAt: now.toISOString() } }]);
   });
@@ -469,8 +472,15 @@ describe("queue", () => {
     expect(ofKind(actions, "startReview")[0]!.record.headSha).toBe("head-1");
   });
 
-  it("starts a queued review of an open pull request outside the inbox", () => {
+  it("drops a queued review of an open pull request that left the inbox, as when the viewer is done with it", () => {
     const { actions } = tick({ openPrUrls: new Set([urlOf(7)]), records: [record(7)] });
+
+    expect(actions).toEqual([{ kind: "finish", record: { ...record(7), status: "finished" } }]);
+  });
+
+  it("starts a queued review of a pull request in any group of its repository, the resurface group too", () => {
+    const resurfaced = { ...group("Worth another look", [item(7)], { notify: "none" }), resurface: true };
+    const { actions } = tick({ inboxes: [inbox([resurfaced])], records: [record(7)] });
 
     expect(actions).toEqual([{ kind: "startReview", record: { ...record(7), status: "started", startedAt: now.toISOString() } }]);
   });
@@ -533,7 +543,7 @@ describe("running reviews", () => {
 
     const checks: string[][] = [];
     for (let step = 0; step <= 12; step += 1) {
-      const result = tick({ now: later(step * 5), openPrUrls: open, state, records });
+      const result = tick({ ...listed(1, 2), now: later(step * 5), state, records });
       checks.push(kinds(result.actions));
       if (step === 0) expect(result.state).toMatchObject({ lastCheckAt: now.toISOString(), awakeSince: now.toISOString() });
       if (step === 1) expect(result.state).toMatchObject({ lastCheckAt: later(5).toISOString(), awakeSince: now.toISOString() });
@@ -553,10 +563,10 @@ describe("running reviews", () => {
     const openPrUrls = new Set([1, 2, 3].map((number) => urlOf(number)));
 
     // While the late agent still writes its review it holds the slot again.
-    const writing = tick({ openPrUrls, records: [late, denied, waiting], sessions: [session(1, { reviewing: true }), session(3)] });
+    const writing = tick({ ...listed(1, 2, 3), openPrUrls, records: [late, denied, waiting], sessions: [session(1, { reviewing: true }), session(3)] });
     expect(writing.actions).toEqual([]);
 
-    const done = tick({ now: later(5), openPrUrls, records: [late, denied, waiting], sessions: [session(1), session(3)] });
+    const done = tick({ ...listed(1, 2, 3), now: later(5), openPrUrls, records: [late, denied, waiting], sessions: [session(1), session(3)] });
     const { failure: _failure, failureShown: _shown, ...started } = late;
     expect(done.actions).toEqual([
       { kind: "markReady", record: { ...started, status: "ready", readyAt: later(5).toISOString() } },
@@ -570,7 +580,7 @@ describe("running reviews", () => {
       record(3, { status: "started", startedAt: ago(60) }),
       record(2, { queuedAt: ago(10) }),
     ];
-    const input = { openPrUrls: new Set([1, 2, 3].map((number) => urlOf(number))), records, sessions: [session(1)], config: config({ maxConcurrentReviews: 2 }) };
+    const input = { ...listed(1, 2, 3), records, sessions: [session(1)], config: config({ maxConcurrentReviews: 2 }) };
 
     expect(tick({ ...input, dialogOpen: true }).actions).toEqual([]);
     expect(kinds(tick(input).actions)).toEqual(["markReady", "startReview"]);
@@ -596,7 +606,7 @@ describe("running reviews", () => {
 
   it("frees the slot of a review that became ready for the next queued review", () => {
     const { actions } = tick({
-      openPrUrls: open,
+      ...listed(1, 2),
       records: [record(1, { status: "started", startedAt: ago(20) }), record(2)],
       sessions: [session(1)],
     });
@@ -780,18 +790,6 @@ describe("state", () => {
         "acme/other": other,
       },
     });
-  });
-
-  it("keeps the dialogs and first check of groups that share a name", () => {
-    const name = "Worth another look";
-    const groups = [auto([item(1)], { debounceMinutes: 0 }), auto([item(2)], { debounceMinutes: 0 })].map((each) => ({ ...each, name }));
-    const state: WatchState = { repos: { [REPO]: { firstSeen: {}, lastDialog: { [name]: { 1: ago(5), 2: ago(5) } }, autoReviewBaseline: {} } } };
-
-    const { actions, state: next } = tick({ inboxes: [inbox(groups)], state });
-
-    expect(actions).toEqual([]);
-    expect(next.repos[REPO]!.lastDialog).toEqual({ [name]: { 1: ago(5), 2: ago(5) } });
-    expect(next.repos[REPO]!.autoReviewBaseline).toEqual({ [name]: { 1: "head-1", 2: "head-2" } });
   });
 
   it("does not change its input", () => {

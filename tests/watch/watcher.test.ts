@@ -321,12 +321,15 @@ describe("runWatch", () => {
     await allowAutomaticReviews();
     await saveWatchState(settledState({}), env);
     await writeReviewRecord(record(7, { prUrl: goneUrl(7), repo: GONE, headSha: "head7", status: "started", startedAt: ago(10) }), env);
+    // Unread, the repository's pull requests are in no inbox group, which must not drop its queued review.
+    await writeReviewRecord(record(8, { prUrl: goneUrl(8), repo: GONE, headSha: "head8" }), env);
 
     await runWatch(deps({ config: installConfig(twoRepositories()) }), { once: true, events: true });
 
     expect(emitted).toEqual([]);
     expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "queued" });
     expect(await readReviewRecord(goneUrl(7), env)).toMatchObject({ status: "started" });
+    expect(await readReviewRecord(goneUrl(8), env)).toMatchObject({ status: "queued" });
   });
 
   it("says once that a repository cannot be read after three failed checks in a row", async () => {

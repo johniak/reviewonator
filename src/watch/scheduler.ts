@@ -75,6 +75,7 @@ export function planTick(input: TickInput): { actions: Action[]; state: WatchSta
       now,
       session,
       open: input.openPrUrls.has(record.prUrl),
+      listed: items.has(record.prUrl),
       head: items.get(record.prUrl)?.headSha,
       readyExpiresHours: config.readyExpiresHours,
       awakeSince: state.awakeSince,
@@ -153,14 +154,13 @@ function trackRepository(inbox: Inbox, previous: RepositoryWatchState | undefine
       next.firstSeen[key] = seen?.headSha === item.headSha ? seen : { headSha: item.headSha, at };
       if (shown[key] !== undefined) kept[key] = shown[key];
     }
-    // Groups may share a name (nothing forbids a rule named like the resurface group), so entries merge, never replace.
-    if (Object.keys(kept).length > 0) next.lastDialog[group.name] = { ...next.lastDialog[group.name], ...kept };
+    // The configuration gives every group its own name, so a group's entries are its own.
+    if (Object.keys(kept).length > 0) next.lastDialog[group.name] = kept;
     // The first check of a group with automatic reviews records what is already open, so none of it is reviewed.
     // Turning automatic reviews off forgets that record, so turning them on again records anew.
     if (group.settings.autoReview) {
-      const baseline = previous?.autoReviewBaseline[group.name]
+      next.autoReviewBaseline[group.name] = previous?.autoReviewBaseline[group.name]
         ?? Object.fromEntries(group.items.map((item) => [String(item.number), item.headSha]));
-      next.autoReviewBaseline[group.name] = { ...next.autoReviewBaseline[group.name], ...baseline };
     }
   }
   return next;
@@ -207,6 +207,8 @@ type RecordContext = {
   now: Date;
   session: SessionStatus | undefined;
   open: boolean;
+  /** In a group of its repository's inbox. Records of a repository that could not be read never reach the plan. */
+  listed: boolean;
   head: string | undefined;
   readyExpiresHours: number;
   awakeSince: string | undefined;
@@ -214,7 +216,7 @@ type RecordContext = {
 
 /** At most one action per record and check, so each carried record holds every change. */
 function followRecord(record: ReviewRecord, context: RecordContext): RecordAction | null {
-  const { now, session, open, head } = context;
+  const { now, session, open, listed, head } = context;
   const live = Boolean(session?.reachable && session.open);
   const touched = Boolean(session?.touchedAt);
   const headMoved = head !== undefined && head !== record.headSha;
@@ -230,8 +232,9 @@ function followRecord(record: ReviewRecord, context: RecordContext): RecordActio
   const agentMinutes = () => Math.min(minutesSince(record.startedAt), minutesSince(context.awakeSince ?? record.startedAt));
 
   switch (record.status) {
+    // A pull request that is closed, or that the user is done with, no longer needs the review it waits for.
     case "queued":
-      return open ? null : finish();
+      return listed ? null : finish();
     case "started":
       if (!session?.reachable) return agentMinutes() >= AGENT_START_MINUTES ? fail(AGENT_DID_NOT_START) : null;
       if (!session.open) return finish();
