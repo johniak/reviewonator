@@ -12,11 +12,19 @@ export type RepositoryWatchState = {
   autoReviewBaseline: Record<string, Record<string, string>>;
 };
 
-export type WatchState = { repos: Record<string, RepositoryWatchState> };
+export type WatchState = {
+  /** When the previous check ran. */
+  lastCheckAt?: string;
+  /** When the watcher last woke from a gap longer than two checks, such as a sleeping laptop. */
+  awakeSince?: string;
+  repos: Record<string, RepositoryWatchState>;
+};
 
 const timesByNumber = z.record(z.string(), z.string());
 
 const watchStateSchema: z.ZodType<WatchState> = z.object({
+  lastCheckAt: z.string().optional(),
+  awakeSince: z.string().optional(),
   repos: z.record(z.string(), z.object({
     firstSeen: z.record(z.string(), z.object({ headSha: z.string(), at: z.string() })),
     lastDialog: z.record(z.string(), timesByNumber),

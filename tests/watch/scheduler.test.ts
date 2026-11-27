@@ -98,6 +98,18 @@ const kinds = (actions: Action[]) => actions.map((action) => action.kind);
 const ofKind = <K extends Action["kind"]>(actions: Action[], kind: K) =>
   actions.filter((action): action is Extract<Action, { kind: K }> => action.kind === kind);
 
+/** The actions that put a dialog on screen. */
+const showsDialog = (action: Action) =>
+  action.kind === "dialog" || action.kind === "markFailed" || (action.kind === "markReady" && !action.record.openBrowser);
+const label = (action: Action) => (action.kind === "dialog" ? action.group : `${action.kind} #${action.record.number}`);
+
+/** The records as the watcher saves them after performing the actions. */
+function apply(records: ReviewRecord[], actions: Action[]): ReviewRecord[] {
+  const saved = new Map(records.map((each) => [each.prUrl, each]));
+  for (const action of actions) if (action.kind !== "dialog") saved.set(action.record.prUrl, action.record);
+  return [...saved.values()];
+}
+
 describe("dialogs", () => {
   it("shows the new pull requests of a group in one dialog", () => {
     const { actions, state } = tick({ inboxes: [inbox([group("Awaiting your review", [item(1), item(2)])])] });
@@ -173,6 +185,7 @@ describe("dialogs", () => {
     const groups = ["Hotfix", "Awaiting your review", "No reviewer requested"].map((name, index) =>
       group(name, [item(index + 1)], { remindEveryMinutes: 60 }));
     let state: WatchState = {
+      lastCheckAt: ago(600),
       repos: {
         [REPO]: {
           firstSeen: {},
@@ -181,17 +194,39 @@ describe("dialogs", () => {
         },
       },
     };
+    let records = [
+      record(4, { status: "started", startedAt: ago(620) }),
+      record(5, { status: "failed", startedAt: ago(620), failure: "The review agent was denied a tool." }),
+    ];
+    const openPrUrls = new Set([1, 2, 3, 4, 5].map((number) => urlOf(number)));
 
     const shown: string[] = [];
-    for (let step = 0; step < 4; step += 1) {
+    [false, true, false, false, false, false, false].forEach((dialogOpen, step) => {
+      const result = tick({ now: later(step * 5), inboxes: [inbox(groups)], state, records, sessions: [session(4)], openPrUrls, dialogOpen });
+      const visible = result.actions.filter(showsDialog);
+      expect(visible.length).toBeLessThanOrEqual(dialogOpen ? 0 : 1);
+      shown.push(...visible.map(label));
+      state = result.state;
+      records = apply(records, result.actions);
+    });
+
+    expect(shown).toEqual(["markReady #4", "markFailed #5", "Hotfix", "Awaiting your review", "No reviewer requested"]);
+  });
+
+  it("a frequent reminder does not starve another group", () => {
+    const groups = [group("Hotfix", [item(1)], { remindEveryMinutes: 5 }), group("Awaiting your review", [item(2)], { remindEveryMinutes: 60 })];
+    let state: WatchState = {
+      repos: { [REPO]: { firstSeen: {}, lastDialog: { Hotfix: { 1: ago(5) }, "Awaiting your review": { 2: ago(65) } }, autoReviewBaseline: {} } },
+    };
+
+    const shown: string[] = [];
+    for (let step = 0; step < 3; step += 1) {
       const result = tick({ now: later(step * 5), inboxes: [inbox(groups)], state });
-      const dialogs = ofKind(result.actions, "dialog");
-      expect(dialogs.length).toBeLessThanOrEqual(1);
-      shown.push(...dialogs.map((action) => action.group));
+      shown.push(...ofKind(result.actions, "dialog").map((action) => action.group));
       state = result.state;
     }
 
-    expect(shown).toEqual(["Hotfix", "Awaiting your review", "No reviewer requested"]);
+    expect(shown).toEqual(["Awaiting your review", "Hotfix", "Hotfix"]);
   });
 
   it("a long sleep settles the debounce and expires ready reviews in the same check", () => {
@@ -207,7 +242,7 @@ describe("dialogs", () => {
       config: config({ maxConcurrentReviews: 1 }),
     });
 
-    expect(kinds(actions)).toEqual(["dialog", "cancelSession", "queueReview", "startReview"]);
+    expect(kinds(actions)).toEqual(["cancelSession", "dialog", "queueReview", "startReview"]);
     expect(ofKind(actions, "cancelSession")[0]!.why).toBe("expired");
     expect(ofKind(actions, "queueReview")[0]!.record.number).toBe(1);
   });
@@ -475,19 +510,78 @@ describe("running reviews", () => {
   });
 
   it("fails a started review whose agent did not start Reviewonator within an hour", () => {
-    const { actions } = tick({
-      openPrUrls: open,
-      records: [record(1, { status: "started", startedAt: ago(60) }), record(2, { status: "started", startedAt: ago(90) })],
-      sessions: [session(2, { reachable: false, open: false })],
-      config: config({ maxConcurrentReviews: 2 }),
-    });
-
-    expect(AGENT_DID_NOT_START).toBe("The review agent did not start Reviewonator.");
-    expect(actions).toEqual([1, 2].map((number) => ({
+    const records = [record(1, { status: "started", startedAt: ago(60) }), record(2, { status: "started", startedAt: ago(90) })];
+    const input = { openPrUrls: open, sessions: [session(2, { reachable: false, open: false })], config: config({ maxConcurrentReviews: 2 }) };
+    const failed = (each: ReviewRecord) => ({
       kind: "markFailed",
       reason: AGENT_DID_NOT_START,
-      record: { ...record(number), status: "failed", startedAt: ago(number === 1 ? 60 : 90), failure: AGENT_DID_NOT_START, failureShown: true },
-    })));
+      record: { ...each, status: "failed", failure: AGENT_DID_NOT_START, failureShown: true },
+    });
+
+    const first = tick({ ...input, records });
+    expect(AGENT_DID_NOT_START).toBe("The review agent did not start Reviewonator.");
+    // One failure dialog per check; the other review keeps its slot until the next check shows it.
+    expect(first.actions).toEqual([failed(records[0]!)]);
+
+    const second = tick({ ...input, now: later(5), state: first.state, records: apply(records, first.actions) });
+    expect(second.actions).toEqual([failed(records[1]!)]);
+  });
+
+  it("a long sleep does not fail a review its agent is still writing", () => {
+    let state: WatchState = { lastCheckAt: ago(180), repos: {} };
+    let records = [record(1, { status: "started", startedAt: ago(190) }), record(2, { queuedAt: ago(185) })];
+
+    const checks: string[][] = [];
+    for (let step = 0; step <= 12; step += 1) {
+      const result = tick({ now: later(step * 5), openPrUrls: open, state, records });
+      checks.push(kinds(result.actions));
+      if (step === 0) expect(result.state).toMatchObject({ lastCheckAt: now.toISOString(), awakeSince: now.toISOString() });
+      if (step === 1) expect(result.state).toMatchObject({ lastCheckAt: later(5).toISOString(), awakeSince: now.toISOString() });
+      state = result.state;
+      records = apply(records, result.actions);
+    }
+
+    // The agent slept with the laptop, so its hour starts at the wake-up, and the queued review waits for the slot.
+    expect(checks.slice(0, 12)).toEqual(Array.from({ length: 12 }, () => []));
+    expect(checks[12]).toEqual(["markFailed", "startReview"]);
+  });
+
+  it("adopts a late session after the start timeout", () => {
+    const late = record(1, { status: "failed", startedAt: ago(90), failure: AGENT_DID_NOT_START, failureShown: true });
+    const denied = record(3, { status: "failed", startedAt: ago(90), failure: "The review agent was denied a tool.", failureShown: true });
+    const waiting = record(2, { queuedAt: ago(10) });
+    const openPrUrls = new Set([1, 2, 3].map((number) => urlOf(number)));
+
+    // While the late agent still writes its review it holds the slot again.
+    const writing = tick({ openPrUrls, records: [late, denied, waiting], sessions: [session(1, { reviewing: true }), session(3)] });
+    expect(writing.actions).toEqual([]);
+
+    const done = tick({ now: later(5), openPrUrls, records: [late, denied, waiting], sessions: [session(1), session(3)] });
+    const { failure: _failure, failureShown: _shown, ...started } = late;
+    expect(done.actions).toEqual([
+      { kind: "markReady", record: { ...started, status: "ready", readyAt: later(5).toISOString() } },
+      { kind: "startReview", record: { ...waiting, status: "started", startedAt: later(5).toISOString() } },
+    ]);
+  });
+
+  it("holds the slot of a review whose dialog waits for the next check", () => {
+    const records = [
+      record(1, { status: "started", startedAt: ago(20) }),
+      record(3, { status: "started", startedAt: ago(60) }),
+      record(2, { queuedAt: ago(10) }),
+    ];
+    const input = { openPrUrls: new Set([1, 2, 3].map((number) => urlOf(number))), records, sessions: [session(1)], config: config({ maxConcurrentReviews: 2 }) };
+
+    expect(tick({ ...input, dialogOpen: true }).actions).toEqual([]);
+    expect(kinds(tick(input).actions)).toEqual(["markReady", "startReview"]);
+  });
+
+  it("marks a review ready while a dialog is open when it opens the browser itself", () => {
+    const started = record(1, { status: "started", startedAt: ago(20), openBrowser: true });
+
+    const { actions } = tick({ openPrUrls: open, records: [started], sessions: [session(1)], dialogOpen: true });
+
+    expect(actions).toEqual([{ kind: "markReady", record: { ...started, status: "ready", readyAt: now.toISOString() } }]);
   });
 
   it("finishes a started review whose session ended", () => {
@@ -676,6 +770,7 @@ describe("state", () => {
     const { state: next } = tick({ inboxes: [inbox([group("Hotfix", [item(1)]), auto([])])], state });
 
     expect(next).toEqual({
+      lastCheckAt: now.toISOString(),
       repos: {
         [REPO]: {
           firstSeen: { 1: { headSha: "head-1", at: ago(30) } },

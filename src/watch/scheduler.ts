@@ -1,5 +1,5 @@
 import type { WatchConfig } from "./config";
-import type { Inbox, InboxItem } from "./inbox";
+import type { Inbox, InboxGroup, InboxItem } from "./inbox";
 import type { ReviewRecord } from "./records";
 import type { RepositoryWatchState, WatchState } from "./state";
 
@@ -47,14 +47,14 @@ export function planTick(input: TickInput): { actions: Action[]; state: WatchSta
   const { now, config } = input;
   const at = now.toISOString();
   const state = structuredClone(input.state);
+  // A gap longer than two checks means the laptop slept, and review agents slept with it.
+  if (state.lastCheckAt !== undefined && now.getTime() - Date.parse(state.lastCheckAt) > 2 * config.pollMinutes * MINUTE) state.awakeSince = at;
+  state.lastCheckAt = at;
   for (const inbox of input.inboxes) state.repos[inbox.repo] = trackRepository(inbox, state.repos[inbox.repo], at);
 
   const actions: Action[] = [];
-  if (!input.dialogOpen) {
-    const dialog = planDialog(input.inboxes, state, now);
-    if (dialog) actions.push(dialog);
-  }
-
+  // One dialog per check, shared by ready, failed, and group dialogs, and none while one is open.
+  let dialogs = input.dialogOpen ? 0 : 1;
   const items = new Map(input.inboxes.flatMap((inbox) => inbox.groups.flatMap((group) => group.items.map((item) => [item.url, item] as const))));
   const sessions = new Map(input.sessions.map((session) => [session.prUrl, session]));
   const records = new Map(input.records.map((record) => [record.prUrl, record]));
@@ -67,15 +67,30 @@ export function planTick(input: TickInput): { actions: Action[]; state: WatchSta
     return Boolean(session?.reachable && session.open);
   };
 
-  for (const record of input.records) {
+  for (const saved of input.records) {
+    const session = sessions.get(saved.prUrl);
+    const record = adoptLateSession(saved, session);
+    records.set(record.prUrl, record);
     const action = followRecord(record, {
       now,
-      session: sessions.get(record.prUrl),
+      session,
       open: input.openPrUrls.has(record.prUrl),
       head: items.get(record.prUrl)?.headSha,
       readyExpiresHours: config.readyExpiresHours,
+      awakeSince: state.awakeSince,
     });
-    if (action) perform(action);
+    if (!action) continue;
+    if (showsDialog(action)) {
+      // A transition that cannot show its dialog waits as it is for the next check.
+      if (dialogs === 0) continue;
+      dialogs -= 1;
+    }
+    perform(action);
+  }
+
+  if (dialogs > 0) {
+    const dialog = planDialog(input.inboxes, state, now);
+    if (dialog) actions.push(dialog);
   }
 
   if (!input.reviewsAllowed) return { actions, state };
@@ -151,27 +166,51 @@ function trackRepository(inbox: Inbox, previous: RepositoryWatchState | undefine
   return next;
 }
 
-/** At most one dialog per check: the due pull requests of the first group, in inbox order, that has any. */
+/**
+ * The due pull requests of one group: the group whose oldest due pull request has waited longest, so a frequent
+ * reminder cannot starve another group. Ties go to inbox order.
+ */
 function planDialog(inboxes: Inbox[], state: WatchState, now: Date): Action | null {
+  let chosen: { repo: string; group: InboxGroup; due: InboxItem[]; since: number } | null = null;
   for (const inbox of inboxes) {
-    const { lastDialog } = state.repos[inbox.repo]!;
+    const repository = state.repos[inbox.repo]!;
     for (const group of inbox.groups) {
       if (group.settings.notify !== "dialog") continue;
-      const shown = lastDialog[group.name] ?? {};
-      const remind = group.settings.remindEveryMinutes;
-      const due = group.items.filter((item) => {
-        const last = shown[String(item.number)];
-        return last === undefined || (remind !== undefined && now.getTime() - Date.parse(last) >= remind * MINUTE);
-      });
+      const due = group.items
+        .map((item) => ({ item, at: dueAt(item, group, repository) }))
+        // An unreadable saved time counts as due, so the dialog replaces it.
+        .filter((entry) => entry.at !== null && !(entry.at > now.getTime()));
       if (due.length === 0) continue;
-      lastDialog[group.name] = { ...shown, ...Object.fromEntries(due.map((item) => [String(item.number), now.toISOString()])) };
-      return { kind: "dialog", group: group.name, repo: inbox.repo, items: due };
+      const since = Math.min(...due.map((entry) => entry.at!));
+      if (chosen === null || since < chosen.since) chosen = { repo: inbox.repo, group, due: due.map((entry) => entry.item), since };
     }
   }
-  return null;
+  if (chosen === null) return null;
+  const { lastDialog } = state.repos[chosen.repo]!;
+  lastDialog[chosen.group.name] = {
+    ...lastDialog[chosen.group.name],
+    ...Object.fromEntries(chosen.due.map((item) => [String(item.number), now.toISOString()])),
+  };
+  return { kind: "dialog", group: chosen.group.name, repo: chosen.repo, items: chosen.due };
 }
 
-type RecordContext = { now: Date; session: SessionStatus | undefined; open: boolean; head: string | undefined; readyExpiresHours: number };
+/** When a pull request's dialog falls due: when it was first seen, or a reminder after the last dialog; null for never. */
+function dueAt(item: InboxItem, group: InboxGroup, repository: RepositoryWatchState): number | null {
+  const key = String(item.number);
+  const last = repository.lastDialog[group.name]?.[key];
+  if (last === undefined) return Date.parse(repository.firstSeen[key]!.at);
+  const remind = group.settings.remindEveryMinutes;
+  return remind === undefined ? null : Date.parse(last) + remind * MINUTE;
+}
+
+type RecordContext = {
+  now: Date;
+  session: SessionStatus | undefined;
+  open: boolean;
+  head: string | undefined;
+  readyExpiresHours: number;
+  awakeSince: string | undefined;
+};
 
 /** At most one action per record and check, so each carried record holds every change. */
 function followRecord(record: ReviewRecord, context: RecordContext): RecordAction | null {
@@ -187,12 +226,14 @@ function followRecord(record: ReviewRecord, context: RecordContext): RecordActio
       ? { kind: "notifyNewerHead", headSha: head!, record: { ...record, newerHeadNotified: head } }
       : null;
   const minutesSince = (time: string | undefined) => (now.getTime() - Date.parse(time ?? record.queuedAt)) / MINUTE;
+  // The agent's hour starts again when the watcher wakes, because the agent slept too.
+  const agentMinutes = () => Math.min(minutesSince(record.startedAt), minutesSince(context.awakeSince ?? record.startedAt));
 
   switch (record.status) {
     case "queued":
       return open ? null : finish();
     case "started":
-      if (!session?.reachable) return minutesSince(record.startedAt) >= AGENT_START_MINUTES ? fail(AGENT_DID_NOT_START) : null;
+      if (!session?.reachable) return agentMinutes() >= AGENT_START_MINUTES ? fail(AGENT_DID_NOT_START) : null;
       if (!session.open) return finish();
       if (!touched && !open) return cancel("closed");
       if (!touched && headMoved) return cancel("head-moved");
@@ -209,6 +250,18 @@ function followRecord(record: ReviewRecord, context: RecordContext): RecordActio
     default:
       return null;
   }
+}
+
+/** Ready and failed reviews show a dialog, except a ready review whose page opens in the browser by itself. */
+function showsDialog(action: RecordAction): boolean {
+  return action.kind === "markFailed" || (action.kind === "markReady" && !action.record.openBrowser);
+}
+
+/** An agent that starts Reviewonator after its review was failed for not starting it is followed again as started. */
+function adoptLateSession(record: ReviewRecord, session: SessionStatus | undefined): ReviewRecord {
+  if (record.status !== "failed" || record.failure !== AGENT_DID_NOT_START || !session?.reachable || !session.open) return record;
+  const { failure: _failure, failureShown: _failureShown, ...rest } = record;
+  return { ...rest, status: "started" };
 }
 
 /** A review that ended no longer stops a review of a newer head. */
