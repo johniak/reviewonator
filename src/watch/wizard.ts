@@ -14,6 +14,7 @@ import {
   type GroupSettings,
   type RepositoryWatch,
   type Rule,
+  type WatchConfig,
 } from "./config";
 import { GitHubUnavailableError, type RepositoryProfile, type WatchGitHub } from "./github";
 import { addAllowRules, missingAllowRules, requiredAllowRules } from "./permissions";
@@ -132,6 +133,14 @@ export async function runWatchSetup(repoArgument: string | undefined, deps: Watc
   const config = await readConfig(env);
   if (!config) throw new Error("Reviewonator is not set up yet. Run reviewonator setup first.");
   const repo = repositoryName(repoArgument ?? await currentRepository(deps) ?? await prompter.ask("Repository to watch (owner/repo): "));
+  // Dialogs are macOS dialogs, and automatic reviews run in Claude Code; elsewhere the groups serve reviewonator inbox.
+  const desktop = deps.platform === "darwin" && config.targets.includes("claude");
+  // Someone who came back for the permissions keeps everything they set up; nothing is read from GitHub for it.
+  if (config.watch?.repositories[repo] && await askYesNo(prompter, `Keep the current groups for ${repo}?`, true)) {
+    log(`Kept the current groups for ${repo}.`);
+    if (desktop) await offerAllowRules(config.watch, deps);
+    return;
+  }
   let profile: RepositoryProfile;
   let viewer: Viewer;
   try {
@@ -141,8 +150,6 @@ export async function runWatchSetup(repoArgument: string | undefined, deps: Watc
     throw error;
   }
 
-  // Dialogs are macOS dialogs, and automatic reviews run in Claude Code; elsewhere the groups serve reviewonator inbox.
-  const desktop = deps.platform === "darwin" && config.targets.includes("claude");
   const proposal = proposeWorkflow(profile, viewer);
   if (!desktop) {
     const quiet = <T extends GroupSettings>(settings: T): T => ({ ...settings, notify: "none", autoReview: false });
@@ -177,9 +184,16 @@ export async function runWatchSetup(repoArgument: string | undefined, deps: Watc
   log(`Saved the my-reviews settings for ${repo} to ${configPath(env)}.`);
   log("Edit that file to change anything this setup did not ask.");
 
-  // Saved first, so a settings file that cannot be read never loses the answers above. A dialog's Review button starts
-  // a review agent too, so the rules matter without an automatic review; like the watcher, they cover every repository.
-  if (!desktop) return;
+  // Saved first, so a settings file that cannot be read never loses the answers above.
+  if (desktop) await offerAllowRules(watch, deps);
+}
+
+/**
+ * A dialog's Review button starts a review agent too, so the rules matter without an automatic review; like the watcher,
+ * they cover every repository.
+ */
+async function offerAllowRules(watch: WatchConfig, deps: WatchSetupDeps): Promise<void> {
+  const { env, prompter, log } = deps;
   const required = requiredAllowRules({
     stateDir: liveStateDirectory(env),
     workingDirectories: Object.values(watch.repositories).flatMap((repoWatch) => repoWatch.workingDirectory ?? []),

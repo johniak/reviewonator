@@ -273,6 +273,7 @@ const DEBOUNCE = "Wait for the last push this many minutes [10]: ";
 const WORKDIR = "Working directory for automatic reviews (empty for a clone Reviewonator keeps): ";
 const workdirOffer = (directory: string) => `Working directory for automatic reviews (empty for a clone Reviewonator keeps, . for ${directory}): `;
 const ANYWAY = "Use it anyway? [y/N] ";
+const keepCurrent = (repo: string) => `Keep the current groups for ${repo}? [Y/n] `;
 const NEEDS = "Automatic reviews need these Claude Code permissions:";
 const add = () => `Add them to ${env.REVIEWONATOR_CLAUDE_SETTINGS}? [y/N] `;
 const WARNING = "These rules apply to every Claude Code session, not only review agents. "
@@ -395,7 +396,9 @@ describe("runWatchSetup", () => {
   it("replaces only this repository and keeps the rest of the configuration", async () => {
     const other = { rules: [{ name: "Mine", match: { requested: "me" } }] };
     await writeConfig({ ...base, watch: parseWatchConfig({ pollMinutes: 7, maxConcurrentReviews: 2, repositories: { "a/b": other, "unicef/hope": {} } }) }, env);
-    const prompter = new ScriptedPrompter([[USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [WORKDIR, ""], [add(), ""]]);
+    const prompter = new ScriptedPrompter([
+      [keepCurrent("unicef/hope"), "n"], [USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [WORKDIR, ""], [add(), ""],
+    ]);
 
     await runWatchSetup("unicef/hope", deps(prompter));
 
@@ -405,6 +408,45 @@ describe("runWatchSetup", () => {
     expect(config?.watch?.repositories["a/b"]).toEqual(parseWatchConfig({ repositories: { "a/b": other } }).repositories["a/b"]);
     expect(config?.watch?.repositories["unicef/hope"]?.rules).toHaveLength(3);
     expect(lines[0]).toBe("This replaces the current my-reviews settings for unicef/hope.");
+  });
+
+  it("keeps the current groups of a configured repository and goes straight to the allow rules", async () => {
+    const work = await checkout("git@github.com:unicef/hope.git", join(home, "hope"));
+    const current = parseWatchConfig({
+      repositories: {
+        "unicef/hope": {
+          workingDirectory: work,
+          ignore: [{ labels: ["wip"] }],
+          rules: [{ name: "Mine", match: { requested: "me" }, autoReview: true, debounceMinutes: 3 }],
+          resurface: { notify: "none" },
+        },
+      },
+    });
+    await writeConfig({ ...base, watch: current }, env);
+    const github = new ProfileGitHub(gitflow);
+    const prompter = new ScriptedPrompter([[keepCurrent("unicef/hope"), ""], [add(), "y"]]);
+
+    await runWatchSetup("unicef/hope", deps(prompter, { github }));
+
+    expect(prompter.remaining).toEqual([]);
+    expect(github.asked).toEqual([]);
+    expect((await readConfig(env))?.watch).toEqual(current);
+    expect(lines[0]).toBe("Kept the current groups for unicef/hope.");
+    const required = requiredAllowRules({ stateDir: env.REVIEWONATOR_STATE_DIR!, workingDirectories: [work], home });
+    const settings = JSON.parse(await readFile(env.REVIEWONATOR_CLAUDE_SETTINGS!, "utf8")) as { permissions: { allow: string[] } };
+    expect(settings.permissions.allow).toEqual(required);
+  });
+
+  it("keeps the current groups without asking for allow rules off macOS", async () => {
+    const current = parseWatchConfig({ repositories: { "unicef/hope": { rules: [{ name: "Mine", match: { requested: "me" }, notify: "none" }] } } });
+    await writeConfig({ ...base, watch: current }, env);
+    const prompter = new ScriptedPrompter([[keepCurrent("unicef/hope"), "y"]]);
+
+    await runWatchSetup("unicef/hope", deps(prompter, { platform: "linux" }));
+
+    expect(prompter.remaining).toEqual([]);
+    expect((await readConfig(env))?.watch).toEqual(current);
+    expect(lines).toEqual(["Kept the current groups for unicef/hope."]);
   });
 
   it("turning on an automatic review and accepting adds the allow rules", async () => {
