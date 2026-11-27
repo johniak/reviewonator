@@ -53,9 +53,9 @@ export const watchConfigSchema = z.strictObject({
   readyExpiresHours: z.number().positive().default(24),
   repositories: z
     .record(z.string(), repositorySchema)
-    .refine((repositories) => Object.keys(repositories).every((key) => /^[^/\s]+\/[^/\s]+$/.test(key)), {
+    .refine((repositories) => Object.keys(repositories).every(isRepositoryName), {
       error: (issue) => {
-        const bad = Object.keys(issue.input as object).find((key) => !/^[^/\s]+\/[^/\s]+$/.test(key));
+        const bad = Object.keys(issue.input as object).find((key) => !isRepositoryName(key));
         return `repository "${bad}" must be written as owner/repo`;
       },
     }),
@@ -67,6 +67,11 @@ export type GroupSettings = z.infer<typeof groupSettingsSchema>;
 export type Rule = z.infer<typeof ruleSchema>;
 export type RepositoryWatch = z.infer<typeof repositorySchema>;
 export type WatchConfig = z.infer<typeof watchConfigSchema>;
+
+/** Repositories are keyed as owner/repo. */
+export function isRepositoryName(name: string): boolean {
+  return /^[^/\s]+\/[^/\s]+$/.test(name);
+}
 
 /** A group's settings with every default applied. */
 export function defaultGroupSettings(): GroupSettings {

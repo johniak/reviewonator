@@ -7,6 +7,7 @@ import type { CommandRunner } from "../platform/command";
 import { liveStateDirectory } from "../server/live-state";
 import {
   defaultGroupSettings,
+  isRepositoryName,
   parseWatchConfig,
   RESURFACE_GROUP_NAME,
   type Filter,
@@ -80,15 +81,17 @@ export function proposeWorkflow(profile: RepositoryProfile, viewer: Viewer): Wor
     summary.push(`Pull requests go into ${profile.defaultBranch}, with no release pull requests between long-lived branches.`);
   }
 
-  // Into production straight from a feature branch only means something when work normally reaches it through releases.
-  const direct = production ? merged.filter((pull) => baseOf(pull.base) === production && !fromLongLived.test(pull.head)).length : 0;
+  // Into production straight from a feature branch only means something when work normally reaches it through releases,
+  // so a production branch that takes most feature pull requests is where work lands, not where hotfixes go.
+  const features = merged.filter((pull) => !fromLongLived.test(pull.head));
+  const direct = production ? features.filter((pull) => baseOf(pull.base) === production).length : 0;
   const [label, labeled] = profile.labels
     .filter((name) => URGENT_LABEL.test(name))
     .map((name): [string, number] => [name, merged.filter((pull) => pull.labels.includes(name)).length])
     .reduce<[string | undefined, number]>((best, next) => (next[1] > best[1] ? next : best), [undefined, 0]);
   const prefixed = merged.filter((pull) => pull.head.startsWith("hotfix/")).length;
   let hotfix: { match: Filter; except?: Filter; words: string } | undefined;
-  if (production && direct > 0) {
+  if (production && direct > 0 && direct * 2 < features.length) {
     summary.push(`${direct} of ${recent} went straight to ${production.label} from a feature branch.`);
     hotfix = {
       match: { base: `^${production.pattern}$` },
@@ -313,7 +316,7 @@ async function currentRepository(deps: WatchSetupDeps): Promise<string | undefin
 }
 
 function repositoryName(input: string): string {
-  if (/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(input)) return input;
+  if (isRepositoryName(input)) return input;
   throw new Error(`"${input}" is not a repository. Write it as owner/repo.`);
 }
 

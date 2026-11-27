@@ -151,6 +151,22 @@ describe("proposeWorkflow", () => {
     expect(proposal.rules.map((rule) => rule.name)).toEqual(["Awaiting your review", "No reviewer requested"]);
   });
 
+  it("never proposes a hotfix group by base when feature work lands on the production branch", () => {
+    // Trunk-based with release branches merged back: main is where everything lands, not where hotfixes go.
+    const proposal = proposeWorkflow({
+      ...plainTrunk,
+      branches: ["main", "release/1.0"],
+      recentMerged: [...merged("main", "feature/a", 10), ...merged("main", "release/1.0", 1)],
+    }, viewer);
+
+    expect(proposal.summary).toEqual([
+      "release/* → main, with release pull requests between them.",
+      "Nothing in the last 11 pull requests looks like a hotfix.",
+    ]);
+    expect(proposal.ignore).toEqual([{ base: "^(release.*|main)$", head: "^(release.*|main)([-_/].*)?$" }]);
+    expect(proposal.rules.map((rule) => rule.name)).toEqual(["Awaiting your review", "No reviewer requested"]);
+  });
+
   it("treats every release branch as one long-lived branch and orders the chain by promotion", () => {
     const proposal = proposeWorkflow({
       defaultBranch: "main",
@@ -183,7 +199,12 @@ describe("proposeWorkflow", () => {
       ...plainTrunk,
       branches: ["develop", "release-2.0", "staging"],
       defaultBranch: "develop",
-      recentMerged: [...merged("release-2.0", "develop", 1), ...merged("staging", "release-2.0", 1), ...merged("staging", "fix/x", 1)],
+      recentMerged: [
+        ...merged("develop", "feature/a", 5),
+        ...merged("release-2.0", "develop", 1),
+        ...merged("staging", "release-2.0", 1),
+        ...merged("staging", "fix/x", 1),
+      ],
     }, viewer);
     const [ignore] = proposal.ignore;
 
@@ -564,6 +585,15 @@ describe("runWatchSetup", () => {
       .rejects.toThrow(`"${argument ?? answer}" is not a repository. Write it as owner/repo.`);
     expect(github.asked).toEqual([]);
     expect((await readConfig(env))?.watch).toBeUndefined();
+  });
+
+  it("accepts every repository name the configuration accepts, such as a managed user's login", async () => {
+    const github = new ProfileGitHub(gitflow);
+
+    await runWatchSetup("octo_emu/app.web", deps(new ScriptedPrompter([[USE, ""]]), { github, platform: "linux" }));
+
+    expect(github.asked).toEqual(["octo_emu/app.web"]);
+    expect(await savedRepository("octo_emu/app.web")).toBeDefined();
   });
 
   it("needs reviewonator setup first", async () => {
