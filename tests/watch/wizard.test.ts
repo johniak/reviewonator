@@ -266,12 +266,15 @@ const runner: CommandRunner = {
 
 const USE = "Use these groups? [Y/n] ";
 const DIALOG = "Dialog? [Y/n] ";
-const remind = (minutes: number) => `Remind every N minutes (empty for never) [${minutes}]: `;
+const remind = (minutes: number) => `Remind every N minutes (0 for never) [${minutes}]: `;
 const AUTO = "Start the review automatically? [y/N] ";
 const BROWSER = "Open the browser by itself? [y/N] ";
 const DEBOUNCE = "Wait for the last push this many minutes [10]: ";
 const WORKDIR = "Working directory for automatic reviews (empty for a clone Reviewonator keeps): ";
-const workdirOffer = (directory: string) => `Working directory for automatic reviews (empty for a clone Reviewonator keeps) [${directory}]: `;
+const workdirOffer = (directory: string) => `Working directory for automatic reviews (empty for a clone Reviewonator keeps, . for ${directory}): `;
+const ANYWAY = "Use it anyway? [y/N] ";
+const NEEDS = "Automatic reviews need these Claude Code permissions:";
+const add = () => `Add them to ${env.REVIEWONATOR_CLAUDE_SETTINGS}? [y/N] `;
 const WARNING = "These rules let a review agent read GitHub with gh api and run git in its own clone. A pull request can contain hidden instructions, so a review agent could misuse them. Reviewonator never adds Bash(gh:*) or a bypass mode.";
 const PUBLIC = "This repository is public, so automatic reviews run only for pull requests from members, owners, and collaborators.";
 const MEMBERS = ["MEMBER", "OWNER", "COLLABORATOR"];
@@ -327,8 +330,7 @@ function deps(prompter: Prompter, overrides: { github?: WatchGitHub; platform?: 
   };
 }
 
-async function checkout(remote: string): Promise<string> {
-  const directory = join(home, "checkout");
+async function checkout(remote: string, directory = join(home, "checkout")): Promise<string> {
   await mkdir(directory, { recursive: true });
   for (const args of [["init", "--quiet"], ["remote", "add", "origin", remote]]) {
     const result = await runner.run("git", ["-C", directory, ...args]);
@@ -341,7 +343,7 @@ const savedRepository = async (repo: string) => (await readConfig(env))?.watch?.
 
 describe("runWatchSetup", () => {
   it("accepting the defaults writes the proposed configuration", async () => {
-    const prompter = new ScriptedPrompter([[USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [WORKDIR, ""]]);
+    const prompter = new ScriptedPrompter([[USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [WORKDIR, ""], [add(), ""]]);
 
     await runWatchSetup("unicef/hope", deps(prompter));
 
@@ -380,14 +382,17 @@ describe("runWatchSetup", () => {
     });
     expect(lines).toContain(`Saved the my-reviews settings for unicef/hope to ${configPath(env)}.`);
     expect(lines).toContain(`Edit that file to change anything this setup did not ask.`);
-    // Without an automatic review, nothing needs Claude Code permissions.
+    // A dialog's Review button starts a review agent too, so the rules are offered without an automatic review.
+    expect(lines).toContain(NEEDS);
+    expect(lines).toContain(WARNING);
+    expect(lines.at(-1)).toBe("Automatic reviews stay off until these rules are allowed.");
     await expect(readFile(env.REVIEWONATOR_CLAUDE_SETTINGS!, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("replaces only this repository and keeps the rest of the configuration", async () => {
     const other = { rules: [{ name: "Mine", match: { requested: "me" } }] };
     await writeConfig({ ...base, watch: parseWatchConfig({ pollMinutes: 7, maxConcurrentReviews: 2, repositories: { "a/b": other, "unicef/hope": {} } }) }, env);
-    const prompter = new ScriptedPrompter([[USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [WORKDIR, ""]]);
+    const prompter = new ScriptedPrompter([[USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [WORKDIR, ""], [add(), ""]]);
 
     await runWatchSetup("unicef/hope", deps(prompter));
 
@@ -400,15 +405,14 @@ describe("runWatchSetup", () => {
   });
 
   it("turning on an automatic review and accepting adds the allow rules", async () => {
-    const work = join(home, "hope");
-    await mkdir(work);
+    const work = await checkout("git@github.com:unicef/hope.git", join(home, "hope"));
     const prompter = new ScriptedPrompter([
       [USE, ""],
       ...keep(5),
       [DIALOG, ""], [remind(60), ""], [AUTO, "y"], [BROWSER, "y"], [DEBOUNCE, "15"],
       ...keep(60), ...keep(60),
       [WORKDIR, "~/hope"],
-      [`Add them to ${env.REVIEWONATOR_CLAUDE_SETTINGS}? [y/N] `, "y"],
+      [add(), "y"],
     ]);
 
     await runWatchSetup("unicef/hope", deps(prompter));
@@ -466,13 +470,14 @@ describe("runWatchSetup", () => {
     expect((await savedRepository("unicef/hope"))?.rules[0]).toMatchObject({ autoReview: true, openBrowser: false, debounceMinutes: 10 });
   });
 
-  it("asks nothing about permissions when Claude Code already allows them", async () => {
+  it.each([
+    ["with", [[DIALOG, ""], [remind(5), ""], [AUTO, "y"], [BROWSER, ""], [DEBOUNCE, ""]]],
+    ["without", keep(5)],
+  ] as Array<[string, Array<[string, string]>]>)("asks nothing about permissions %s an automatic review when Claude Code already allows them", async (_name, hotfix) => {
     await mkdir(join(home, ".claude"));
     const required = requiredAllowRules({ stateDir: env.REVIEWONATOR_STATE_DIR!, workingDirectories: [], home });
     await writeFile(env.REVIEWONATOR_CLAUDE_SETTINGS!, JSON.stringify({ permissions: { allow: required } }));
-    const prompter = new ScriptedPrompter([
-      [USE, ""], [DIALOG, ""], [remind(5), ""], [AUTO, "y"], [BROWSER, ""], [DEBOUNCE, ""], ...keep(60), ...keep(60), ...keep(60), [WORKDIR, ""],
-    ]);
+    const prompter = new ScriptedPrompter([[USE, ""], ...hotfix, ...keep(60), ...keep(60), ...keep(60), [WORKDIR, ""]]);
 
     await runWatchSetup("unicef/hope", deps(prompter));
 
@@ -500,7 +505,7 @@ describe("runWatchSetup", () => {
     expect(lines.filter((line) => line === PUBLIC)).toHaveLength(2);
   });
 
-  it("keeps the proposed reminder on Enter and turns it off on never or 0", async () => {
+  it("keeps the proposed reminder on Enter and turns it off on 0 or never", async () => {
     const prompter = new ScriptedPrompter([
       [USE, ""],
       [DIALOG, ""], [remind(5), "soon"], [remind(5), "never"], [AUTO, ""],
@@ -508,6 +513,7 @@ describe("runWatchSetup", () => {
       [DIALOG, ""], [remind(60), "30"], [AUTO, ""],
       [DIALOG, "n"], [AUTO, ""],
       [WORKDIR, ""],
+      [add(), ""],
     ]);
 
     await runWatchSetup("unicef/hope", deps(prompter));
@@ -539,7 +545,7 @@ describe("runWatchSetup", () => {
   });
 
   it("keeps only Awaiting your review and the ignore list when the groups are declined", async () => {
-    const prompter = new ScriptedPrompter([[USE, "n"], ...keep(60), ...keep(60), [WORKDIR, ""]]);
+    const prompter = new ScriptedPrompter([[USE, "n"], ...keep(60), ...keep(60), [WORKDIR, ""], [add(), ""]]);
 
     await runWatchSetup("unicef/hope", deps(prompter));
 
@@ -610,9 +616,9 @@ describe("runWatchSetup", () => {
     "https://github.com/unicef/hope.git",
     "https://github.com/Unicef/Hope",
     "ssh://git@github.com/unicef/hope.git",
-  ])("offers the current directory when it is a checkout from %s, and an empty answer keeps the clone", async (remote) => {
+  ])("offers the checkout from %s for ., and an empty answer keeps the clone", async (remote) => {
     const directory = await checkout(remote);
-    const prompter = new ScriptedPrompter([[USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [workdirOffer(directory), ""]]);
+    const prompter = new ScriptedPrompter([[USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [workdirOffer(directory), ""], [add(), ""]]);
 
     await runWatchSetup("unicef/hope", deps(prompter, { cwd: directory }));
 
@@ -620,19 +626,65 @@ describe("runWatchSetup", () => {
     expect((await savedRepository("unicef/hope"))?.workingDirectory).toBeUndefined();
   });
 
-  it("does not offer a checkout of another repository and saves a typed directory as an absolute path", async () => {
-    const directory = await checkout("git@github.com:unicef/other.git");
+  it("saves the top level of the checkout for . from a subdirectory", async () => {
+    const directory = await checkout("git@github.com:unicef/hope.git");
+    const subdirectory = join(directory, "src", "app");
+    await mkdir(subdirectory, { recursive: true });
+    const prompter = new ScriptedPrompter([[USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [workdirOffer(directory), "."], [add(), ""]]);
+
+    await runWatchSetup("unicef/hope", deps(prompter, { cwd: subdirectory }));
+
+    expect(prompter.remaining).toEqual([]);
+    expect((await savedRepository("unicef/hope"))?.workingDirectory).toBe(directory);
+  });
+
+  it("asks before using a directory that is not a checkout of the repository", async () => {
+    const other = await checkout("git@github.com:unicef/other.git");
+    const plain = join(home, "plain");
+    await mkdir(plain);
     const prompter = new ScriptedPrompter([
       [USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60),
       [WORKDIR, "missing"],
       [WORKDIR, "."],
+      [ANYWAY, ""],
+      [WORKDIR, "~/plain"],
+      [ANYWAY, "n"],
+      [WORKDIR, ""],
+      [add(), ""],
     ]);
 
-    await runWatchSetup("unicef/hope", deps(prompter, { cwd: directory }));
+    await runWatchSetup("unicef/hope", deps(prompter, { cwd: other }));
 
     expect(prompter.remaining).toEqual([]);
-    expect(lines).toContain(`${join(directory, "missing")} is not a directory.`);
-    expect((await savedRepository("unicef/hope"))?.workingDirectory).toBe(directory);
+    expect(lines).toContain(`${join(other, "missing")} is not a directory.`);
+    expect(lines).toContain(`${other} is not a checkout of unicef/hope.`);
+    expect(lines).toContain(`${plain} is not a checkout of unicef/hope.`);
+    expect((await savedRepository("unicef/hope"))?.workingDirectory).toBeUndefined();
+  });
+
+  it("uses a checkout of another repository, such as a fork, after a yes, as an absolute path", async () => {
+    const fork = await checkout("git@github.com:someone/hope.git");
+    const prompter = new ScriptedPrompter([[USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [WORKDIR, "."], [ANYWAY, "y"], [add(), ""]]);
+
+    await runWatchSetup("unicef/hope", deps(prompter, { cwd: fork }));
+
+    expect(prompter.remaining).toEqual([]);
+    expect((await savedRepository("unicef/hope"))?.workingDirectory).toBe(fork);
+  });
+
+  it("lists the rules for every watched repository's working directory", async () => {
+    const other = join(home, "other");
+    await mkdir(other);
+    await writeConfig({ ...base, watch: parseWatchConfig({ repositories: { "a/b": { workingDirectory: other } } }) }, env);
+    const prompter = new ScriptedPrompter([[USE, ""], ...keep(5), ...keep(60), ...keep(60), ...keep(60), [WORKDIR, ""], [add(), "y"]]);
+
+    await runWatchSetup("unicef/hope", deps(prompter));
+
+    expect(prompter.remaining).toEqual([]);
+    const required = requiredAllowRules({ stateDir: env.REVIEWONATOR_STATE_DIR!, workingDirectories: [other], home });
+    expect(lines).toContain("  Read(~/other/**)");
+    const settings = JSON.parse(await readFile(env.REVIEWONATOR_CLAUDE_SETTINGS!, "utf8")) as { permissions: { allow: string[] } };
+    expect(settings.permissions.allow).toEqual(required);
   });
 
   it("reads the profile through the real gh client", async () => {

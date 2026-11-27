@@ -137,7 +137,9 @@ export async function runSetup(options: SetupOptions, context: SetupContext): Pr
   context.log(`GitHub comment language: ${languages.comments}`);
   context.log(`Private reviewer note language: ${languages.reviewerNotes}`);
   context.log(mode ? `Default review mode: ${mode === "early" ? "Early" : "Full"}` : MODE_HINT);
-  if (context.interactive && targets.includes("claude")) await offerWatchSetup(context);
+  // Offered until a repository is watched, so a setup that an update runs does not ask again every time.
+  const watching = Object.keys(existing?.watch?.repositories ?? {}).length > 0;
+  if (context.interactive && targets.includes("claude") && (!watching || options.reconfigure)) await offerWatchSetup(context);
   return config;
 }
 

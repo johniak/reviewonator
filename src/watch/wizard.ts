@@ -176,8 +176,9 @@ export async function runWatchSetup(repoArgument: string | undefined, deps: Watc
   log(`Saved the my-reviews settings for ${repo} to ${configPath(env)}.`);
   log("Edit that file to change anything this setup did not ask.");
 
-  // Saved first, so a settings file that cannot be read never loses the answers above.
-  if (![...rules, resurface].some((group) => group.autoReview)) return;
+  // Saved first, so a settings file that cannot be read never loses the answers above. A dialog's Review button starts
+  // a review agent too, so the rules matter without an automatic review; like the watcher, they cover every repository.
+  if (!desktop) return;
   const required = requiredAllowRules({
     stateDir: liveStateDirectory(env),
     workingDirectories: Object.values(watch.repositories).flatMap((repoWatch) => repoWatch.workingDirectory ?? []),
@@ -264,9 +265,9 @@ async function askYesNo(prompter: Prompter, question: string, fallback: boolean)
   }
 }
 
-/** Enter keeps the proposed reminder; "never" or 0 turns it off. */
+/** Enter keeps the proposed reminder; 0 (or "never") turns it off. */
 async function askReminder(prompter: Prompter, current: number | undefined): Promise<number | undefined> {
-  const question = `Remind every N minutes (empty for never)${current === undefined ? "" : ` [${current}]`}: `;
+  const question = `Remind every N minutes (0 for never)${current === undefined ? "" : ` [${current}]`}: `;
   for (;;) {
     const answer = (await prompter.ask(question)).trim().toLowerCase();
     if (!answer) return current;
@@ -283,22 +284,39 @@ async function askMinutes(prompter: Prompter, question: string, current: number)
   }
 }
 
-/** An empty answer means the clone Reviewonator keeps, even when the current directory is offered. */
+/**
+ * An empty answer means the clone Reviewonator keeps. Inside a checkout of the repository, "." means its top level,
+ * where the repository's instructions are. The review agent reads its instructions from this directory, so a checkout of
+ * another repository needs a second yes (a fork, for example).
+ */
 async function askWorkingDirectory(repo: string, deps: WatchSetupDeps): Promise<string | undefined> {
-  const offer = await isCheckoutOf(repo, deps) ? ` [${deps.cwd}]` : "";
+  const { prompter, runner, log } = deps;
+  const toplevel = await isCheckoutOf(deps.cwd, repo, runner) ? await topLevel(deps.cwd, runner) : undefined;
+  const question = `Working directory for automatic reviews (empty for a clone Reviewonator keeps${toplevel ? `, . for ${toplevel}` : ""}): `;
   const home = deps.env.HOME ?? homedir();
   for (;;) {
-    const answer = (await deps.prompter.ask(`Working directory for automatic reviews (empty for a clone Reviewonator keeps)${offer}: `)).trim();
+    const answer = (await prompter.ask(question)).trim();
     if (!answer) return undefined;
+    if (answer === "." && toplevel) return toplevel;
     const expanded = answer === "~" ? home : answer.startsWith("~/") ? join(home, answer.slice(2)) : answer;
     const directory = resolve(deps.cwd, expanded);
-    if (await stat(directory).then((info) => info.isDirectory(), () => false)) return directory;
-    deps.log(`${directory} is not a directory.`);
+    if (!await stat(directory).then((info) => info.isDirectory(), () => false)) {
+      log(`${directory} is not a directory.`);
+      continue;
+    }
+    if (await isCheckoutOf(directory, repo, runner)) return directory;
+    log(`${directory} is not a checkout of ${repo}.`);
+    if (await askYesNo(prompter, "Use it anyway?", false)) return directory;
   }
 }
 
-async function isCheckoutOf(repo: string, deps: WatchSetupDeps): Promise<boolean> {
-  const result = await deps.runner.run("git", ["-C", deps.cwd, "remote", "get-url", "origin"]);
+async function topLevel(directory: string, runner: CommandRunner): Promise<string | undefined> {
+  const result = await runner.run("git", ["-C", directory, "rev-parse", "--show-toplevel"]);
+  return result.exitCode === 0 && result.stdout.trim() ? result.stdout.trim() : undefined;
+}
+
+async function isCheckoutOf(directory: string, repo: string, runner: CommandRunner): Promise<boolean> {
+  const result = await runner.run("git", ["-C", directory, "remote", "get-url", "origin"]);
   if (result.exitCode !== 0) return false;
   const remote = result.stdout.trim().match(/^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::\d+)?\/)([^/]+\/[^/]+?)(?:\.git)?\/?$/i);
   return remote?.[1]?.toLowerCase() === repo.toLowerCase();
