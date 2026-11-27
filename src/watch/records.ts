@@ -27,9 +27,9 @@ function recordsDirectory(env: NodeJS.ProcessEnv): string {
 export async function readReviewRecord(prUrl: string, env: NodeJS.ProcessEnv = process.env): Promise<ReviewRecord | null> {
   try {
     return JSON.parse(await readFile(join(recordsDirectory(env), `${liveStateKey(prUrl)}.json`), "utf8")) as ReviewRecord;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-    throw error;
+  } catch {
+    // A missing, half-written or hand-edited record means "no review status", never a failed inbox.
+    return null;
   }
 }
 

@@ -153,6 +153,42 @@ describe("Reviewonator CLI end-to-end", () => {
     expect(stderr).toContain("Using the default groups. Run reviewonator watch setup to choose your own.");
   });
 
+  describe("inbox repository resolution", () => {
+    const inboxEnv = async (extra: NodeJS.ProcessEnv = {}) => {
+      const directory = await mkdtemp(join(tmpdir(), "reviewonator-inbox-e2e-"));
+      return {
+        ...process.env,
+        REVIEWONATOR_NO_UPDATE_CHECK: "1",
+        REVIEWONATOR_STATE_DIR: directory,
+        REVIEWONATOR_CONFIG_DIR: directory,
+        ...extra,
+        PATH: `${fixtureDir}${delimiter}${process.env.PATH}`,
+      };
+    };
+
+    it("uses the repository of the current directory when none is given", async () => {
+      const { stdout } = await run("bun", ["src/cli.ts", "inbox", "--json"], { cwd: process.cwd(), env: await inboxEnv() });
+      expect((JSON.parse(stdout) as Array<{ repo: string }>).map((inbox) => inbox.repo)).toEqual(["acme/widgets"]);
+    });
+
+    it("asks for a watch setup when there is no repository to show", async () => {
+      const failure = await run("bun", ["src/cli.ts", "inbox"], {
+        cwd: process.cwd(),
+        env: await inboxEnv({ REVIEWONATOR_TEST_GH_FAIL: "1" }),
+      }).then(() => null, (error: { code: number; stderr: string }) => error);
+      expect(failure?.code).toBe(1);
+      expect(failure?.stderr).toContain("No repository to show. Run reviewonator watch setup.");
+    });
+
+    it("says when team review requests cannot be read", async () => {
+      const { stderr } = await run("bun", ["src/cli.ts", "inbox", "acme/widgets"], {
+        cwd: process.cwd(),
+        env: await inboxEnv({ REVIEWONATOR_TEST_GH_TEAMS_FORBIDDEN: "1" }),
+      });
+      expect(stderr).toContain("Team review requests are not shown: gh cannot read your teams. Run gh auth refresh -s read:org.");
+    });
+  });
+
   it("does not offer updates from a development run", async () => {
     const stateDirectory = await mkdtemp(join(tmpdir(), "reviewonator-update-notice-"));
     const process = await startReviewonator({ REVIEWONATOR_NO_UPDATE_CHECK: "", REVIEWONATOR_STATE_DIR: stateDirectory });
