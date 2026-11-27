@@ -182,8 +182,12 @@ describe("project documentation", () => {
     expect(readme).toContain("`reviewonator watch setup`");
     expect(readme).toContain("`/my-reviews watch` keeps watching.");
     expect(readme).toContain("adds the allow rules to your Claude Code settings only after an explicit yes");
-    expect(readme).toContain("An allow rule such as `Bash(gh:*)` lets an instruction hidden in a pull request write to GitHub, so Reviewonator never adds it.");
-    expect(readme).toContain("`Bash(gh api:*)` and `Bash(git -C:*)` carry a smaller version of the same risk");
+    expect(readme).toContain("These allow rules apply to every Claude Code session, not only review agents.");
+    expect(readme).toContain("`Bash(gh api:*)` can also write to GitHub: approve, merge, comment, or change files.");
+    expect(readme).toContain("A pull request can contain hidden instructions, so a review agent could be tricked into doing that.");
+    expect(readme).toContain("Reviewonator never adds `Bash(gh:*)` or a bypass mode.");
+    expect(readme).toContain("Reviewonator never adds a `git` rule: it prepares the clone itself, and a review agent only reads it.");
+    expect(readme).not.toContain("Bash(git -C:*)");
     expect(readme).toContain("My reviews works on macOS with Claude Code only.");
     expect(readme).toContain("Nothing in this feature writes to GitHub. Publishing still goes through the Reviewonator page and its confirmation dialog.");
   });

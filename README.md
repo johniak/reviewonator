@@ -183,10 +183,17 @@ Run `reviewonator watch setup` once for each repository. It is interactive: it r
 
 `/my-reviews watch` keeps watching. It runs inside your Claude Code session, which needs the Monitor tool, and checks GitHub every few minutes. When a pull request needs you, it shows a macOS dialog with **Later**, **Review**, and **Open**. The review agents are started by that session, so ask the session to stop watching and it stops. Reviews already running finish on their own.
 
-A group can also review automatically: the agent reviews the pull request in the background and keeps the Reviewonator page ready for you, without opening the browser unless you asked for that. Automatic reviews, and the **Review** button in a dialog, start a review agent that needs some Claude Code permissions, such as `Bash(gh api:*)` and `Bash(git -C:*)`. The wizard shows the exact list and adds the allow rules to your Claude Code settings only after an explicit yes; the default answer is no, and without the rules automatic reviews stay off.
+A group can also review automatically: the agent reviews the pull request in the background and keeps the Reviewonator page ready for you, without opening the browser unless you asked for that. Automatic reviews, and the **Review** button in a dialog, start a review agent that needs some Claude Code permissions:
+
+- `gh` reads such as `Bash(gh pr view:*)`, `Bash(gh pr diff:*)`, and `Bash(gh api:*)`;
+- the `reviewonator` commands of a review, such as `Bash(reviewonator wait:*)`;
+- `Read` of the repository: the clone Reviewonator keeps, or the working directory you chose;
+- `Read`, `Edit`, and `Write` of the review's own work directory under the Reviewonator state directory, and nowhere else.
+
+Reviewonator never adds a `git` rule: it prepares the clone itself, and a review agent only reads it. The wizard shows the exact list and adds the allow rules to your Claude Code settings only after an explicit yes; the default answer is no, and without the rules automatic reviews stay off.
 
 > [!WARNING]
-> An allow rule such as `Bash(gh:*)` lets an instruction hidden in a pull request write to GitHub, so Reviewonator never adds it. `Bash(gh api:*)` and `Bash(git -C:*)` carry a smaller version of the same risk: a pull request can contain hidden instructions, and a review agent could misuse these rules. Add them only if you accept that.
+> These allow rules apply to every Claude Code session, not only review agents. `Bash(gh api:*)` can also write to GitHub: approve, merge, comment, or change files. A pull request can contain hidden instructions, so a review agent could be tricked into doing that. Add the rules only if you accept that risk. Reviewonator never adds `Bash(gh:*)` or a bypass mode.
 
 My reviews works on macOS with Claude Code only. Elsewhere, and with Codex alone, only the list is available. Nothing in this feature writes to GitHub. Publishing still goes through the Reviewonator page and its confirmation dialog.
 

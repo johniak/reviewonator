@@ -8,8 +8,10 @@ import { addAllowRules, missingAllowRules, requiredAllowRules } from "../../src/
 describe("requiredAllowRules", () => {
   it("writes home-relative paths with ~", () => {
     const rules = requiredAllowRules({ stateDir: "/Users/a/.local/state/reviewonator", workingDirectories: ["/Users/a/code/r"], home: "/Users/a" });
-    expect(rules).toContain("Read(~/.local/state/reviewonator/**)");
-    expect(rules).toContain("Edit(~/.local/state/reviewonator/**)");
+    expect(rules).toContain("Read(~/.local/state/reviewonator/watch/clones/**)");
+    expect(rules).toContain("Read(~/.local/state/reviewonator/watch/work/**)");
+    expect(rules).toContain("Edit(~/.local/state/reviewonator/watch/work/**)");
+    expect(rules).toContain("Write(~/.local/state/reviewonator/watch/work/**)");
     expect(rules).toContain("Read(~/code/r/**)");
     expect(rules).toContain("Bash(gh pr diff:*)");
     expect(rules).toContain("Bash(reviewonator watch report:*)");
@@ -17,14 +19,25 @@ describe("requiredAllowRules", () => {
 
   it("writes other absolute paths with //", () => {
     const rules = requiredAllowRules({ stateDir: "/var/state/rr", workingDirectories: ["/srv/r"], home: "/Users/a" });
-    expect(rules).toContain("Read(//var/state/rr/**)");
-    expect(rules).toContain("Edit(//var/state/rr/**)");
+    expect(rules).toContain("Read(//var/state/rr/watch/clones/**)");
+    expect(rules).toContain("Edit(//var/state/rr/watch/work/**)");
     expect(rules).toContain("Read(//srv/r/**)");
   });
 
-  it("never allows all of gh or a permission mode", () => {
+  it("lets a review agent change files only in its work directory", () => {
+    const rules = requiredAllowRules({ stateDir: "/Users/a/.local/state/reviewonator", workingDirectories: ["/Users/a/code/r"], home: "/Users/a" });
+    const writes = rules.filter((rule) => /^(Edit|Write)\(/.test(rule));
+    expect(writes).toEqual(["Edit(~/.local/state/reviewonator/watch/work/**)", "Write(~/.local/state/reviewonator/watch/work/**)"]);
+    // The base clone and the state directory itself hold git configuration and live sessions, so they are never writable.
+    expect(rules).not.toContain("Edit(~/.local/state/reviewonator/**)");
+    expect(rules).not.toContain("Read(~/.local/state/reviewonator/**)");
+  });
+
+  it("never allows git, all of gh, or a permission mode", () => {
     const rules = requiredAllowRules({ stateDir: "/s", workingDirectories: [], home: "/h" });
     expect(rules).not.toContain("Bash(gh:*)");
+    // git -C <dir> -c alias.x='!cmd' x runs any command, so the watcher prepares the clone itself.
+    expect(rules.filter((rule) => /^Bash\(git\b/.test(rule))).toEqual([]);
     expect(rules.join("\n")).not.toMatch(/bypassPermissions|acceptEdits|defaultMode|dontAsk|plan/);
   });
 });

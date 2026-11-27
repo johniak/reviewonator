@@ -29,6 +29,8 @@ describe("my-reviews skill", () => {
     expect(skill).toContain("! reviewonator watch setup");
     expect(skill).toContain("never run it yourself");
     expect(skill).toContain("never modify contextDir");
+    expect(skill).toContain("read the repository from contextDir with Read, Grep, and Glob; never run git in it");
+    expect(skill).toContain("leave workDir and its files in place, because the watcher removes it when the review ends");
     expect(skill).toContain("Never add allow rules, never ask for a bypass permission mode and never run gh commands that write");
     expect(skill).toContain("in the language the user writes in");
     expect(skill).toContain("keep pull request titles verbatim");

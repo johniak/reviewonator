@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { execFile, spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -68,13 +68,17 @@ const fixtureRunner: CommandRunner = {
 
 type Call = { command: string; args: string[]; input?: string };
 
-/** Records osascript, open, pbcopy, git, and `gh repo clone`, answering dialogs from a script of answers. */
+/**
+ * Records osascript, open, pbcopy, git, and `gh repo clone`, answering dialogs from a script of answers. A clone leaves
+ * a checkout behind, as the real one does.
+ */
 function effects(answers: Array<string | Promise<string>> = []) {
   const calls: Call[] = [];
   const runner: CommandRunner = {
     async run(command, args, input) {
       calls.push({ command, args, input });
       if (command === "osascript") return { stdout: await (answers.shift() ?? LATER), stderr: "", exitCode: 0 };
+      if (command === "gh" && args[1] === "clone") await mkdir(join(args[3]!, ".git"), { recursive: true });
       return { stdout: "", stderr: "", exitCode: 0 };
     },
   };
@@ -206,11 +210,14 @@ describe("runWatch", () => {
     await saveWatchState(settledState({}), env);
     const { runner, calls } = effects();
     const workDir = join(stateDir, "watch", "work", liveStateKey(urlOf(3)));
-    const atEmit: Array<{ workDirExists: boolean; status: string }> = [];
+    // An earlier review that failed left its files behind; the new one starts empty.
+    await mkdir(workDir, { recursive: true });
+    await writeFile(join(workDir, "review.json"), "{}");
+    const atEmit: Array<{ workDir: string[]; status: string }> = [];
     const emit = (line: string) => {
       emitted.push(line);
       const saved = JSON.parse(readFileSync(join(stateDir, "watch", "reviews", `${liveStateKey(urlOf(3))}.json`), "utf8")) as ReviewRecord;
-      atEmit.push({ workDirExists: existsSync(workDir), status: saved.status });
+      atEmit.push({ workDir: readdirSync(workDir), status: saved.status });
     };
     const config = installConfig(unclaimed({ autoReview: true, mode: "early" }));
 
@@ -218,11 +225,13 @@ describe("runWatch", () => {
 
     const clone = join(stateDir, "watch", "clones", "acme__widgets");
     expect(emitted).toEqual([JSON.stringify({ event: "review", url: urlOf(3), mode: "early", contextDir: clone, workDir })]);
-    expect(atEmit).toEqual([{ workDirExists: true, status: "started" }]);
+    expect(atEmit).toEqual([{ workDir: [], status: "started" }]);
+    const safe = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
     expect(calls.map((call) => [call.command, ...call.args])).toEqual([
-      ["gh", "repo", "clone", REPO, clone, "--", "--depth", "1"],
-      ["git", "-C", clone, "fetch", "--depth", "1", "origin", "HEAD"],
-      ["git", "-C", clone, "reset", "--hard", "FETCH_HEAD"],
+      ["gh", "repo", "clone", REPO, `${clone}.${process.pid}.tmp`, "--", "--depth", "1"],
+      ["git", ...safe, "-C", clone, "fetch", "--depth", "1", "origin", "HEAD"],
+      ["git", ...safe, "-C", clone, "reset", "--hard", "FETCH_HEAD"],
+      ["git", ...safe, "-C", clone, "clean", "-ffdx"],
     ]);
     expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "started", headSha: "head3", mode: "early", startedAt: start.toISOString() });
 
@@ -496,6 +505,41 @@ describe("runWatch", () => {
       { method: "POST", url: "http://127.0.0.1:4555/api/agent/head", authorization: "Bearer tok-3", body: { headSha: "head3" } },
     ]);
     expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "ready", newerHeadNotified: "head3" });
+  });
+
+  it("removes the work directory of a review that finished or was cancelled", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState(), env);
+    const workDir = (number: number) => join(stateDir, "watch", "work", liveStateKey(urlOf(number)));
+    for (const number of [1, 3]) {
+      await mkdir(workDir(number), { recursive: true });
+      await writeFile(join(workDir(number), "review.json"), "{}");
+    }
+    // Pull request 3 has a newer head than its untouched review; pull request 1's session saved its result.
+    await writeReviewRecord(record(3, { status: "ready", headSha: "old3", startedAt: ago(30), readyAt: ago(10) }), env);
+    await writeLiveState(liveState(3), env);
+    await writeReviewRecord(record(1, { status: "started", startedAt: ago(30) }), env);
+    await writeLiveState(liveState(1, { startedAt: ago(20), result: { status: "cancelled" } }), env);
+
+    await runWatch(deps({ fetch: sessionServer({ open: true, reviewing: false, touchedAt: null }).fetch }), { once: true, events: true });
+
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "cancelled" });
+    expect(await readReviewRecord(urlOf(1), env)).toMatchObject({ status: "finished" });
+    expect(existsSync(workDir(3))).toBe(false);
+    expect(existsSync(workDir(1))).toBe(false);
+  });
+
+  it("keeps the work directory while the session does not take the cancel", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState(), env);
+    const workDir = join(stateDir, "watch", "work", liveStateKey(urlOf(3)));
+    await mkdir(workDir, { recursive: true });
+    await writeReviewRecord(record(3, { status: "ready", headSha: "old3", startedAt: ago(30), readyAt: ago(10) }), env);
+    await writeLiveState(liveState(3), env);
+
+    await runWatch(deps({ fetch: sessionServer({ open: true, reviewing: false, touchedAt: null }, { refusePosts: true }).fetch }), { once: true, events: true });
+
+    expect(existsSync(workDir)).toBe(true);
   });
 
   it("refuses a second watcher while the first is alive", async () => {

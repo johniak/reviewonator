@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -239,8 +239,11 @@ class Watcher {
         return;
       }
       case "queueReview":
+        await writeReviewRecord(action.record, env);
+        return;
       case "finish":
         await writeReviewRecord(action.record, env);
+        await removeWorkDirectory(action.record.prUrl, env);
         return;
       case "startReview":
         await this.startReview(action.record);
@@ -258,7 +261,10 @@ class Watcher {
         return;
       // A session that did not take the request keeps its record, so the next check asks again.
       case "cancelSession":
-        if (await this.post(live.get(action.record.prUrl), action.record.prUrl, "/api/cancel", {})) await writeReviewRecord(action.record, env);
+        if (await this.post(live.get(action.record.prUrl), action.record.prUrl, "/api/cancel", {})) {
+          await writeReviewRecord(action.record, env);
+          await removeWorkDirectory(action.record.prUrl, env);
+        }
         return;
       case "notifyNewerHead":
         if (await this.post(live.get(action.record.prUrl), action.record.prUrl, "/api/agent/head", { headSha: action.headSha })) {
@@ -285,7 +291,9 @@ class Watcher {
       return;
     }
     if (this.signal?.aborted) return;
-    const workDir = join(liveStateDirectory(env), "watch", "work", liveStateKey(record.prUrl));
+    // A failed review leaves its files behind, so each review starts in an empty directory.
+    await removeWorkDirectory(record.prUrl, env);
+    const workDir = workDirectory(record.prUrl, env);
     await mkdir(workDir, { recursive: true, mode: 0o700 });
     // The Reviewonator process the agent starts reads this record, so it is saved before the agent is spawned.
     await writeReviewRecord(record, env);
@@ -384,6 +392,15 @@ class Watcher {
     this.turn = result.catch(() => undefined);
     return result;
   }
+}
+
+/** Where a review agent keeps its files. The watcher removes it when the review ends, so the agent needs no rm. */
+function workDirectory(prUrl: string, env: NodeJS.ProcessEnv): string {
+  return join(liveStateDirectory(env), "watch", "work", liveStateKey(prUrl));
+}
+
+async function removeWorkDirectory(prUrl: string, env: NodeJS.ProcessEnv): Promise<void> {
+  await rm(workDirectory(prUrl, env), { recursive: true, force: true });
 }
 
 /** The same client, reading the viewer and each repository's pull requests once, so the inbox and the open set agree. */

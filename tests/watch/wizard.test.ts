@@ -275,7 +275,10 @@ const workdirOffer = (directory: string) => `Working directory for automatic rev
 const ANYWAY = "Use it anyway? [y/N] ";
 const NEEDS = "Automatic reviews need these Claude Code permissions:";
 const add = () => `Add them to ${env.REVIEWONATOR_CLAUDE_SETTINGS}? [y/N] `;
-const WARNING = "These rules let a review agent read GitHub with gh api and run git in its own clone. A pull request can contain hidden instructions, so a review agent could misuse them. Reviewonator never adds Bash(gh:*) or a bypass mode.";
+const WARNING = "These rules apply to every Claude Code session, not only review agents. "
+  + "Bash(gh api:*) can also write to GitHub: approve, merge, comment, or change files. "
+  + "A pull request can contain hidden instructions, so a review agent could be tricked into doing that. "
+  + "Reviewonator never adds Bash(gh:*) or a bypass mode.";
 const PUBLIC = "This repository is public, so automatic reviews run only for pull requests from members, owners, and collaborators.";
 const MEMBERS = ["MEMBER", "OWNER", "COLLABORATOR"];
 

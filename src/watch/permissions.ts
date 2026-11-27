@@ -10,8 +10,6 @@ const COMMAND_RULES = [
   "Bash(gh pr checks:*)",
   "Bash(gh issue view:*)",
   "Bash(gh api:*)",
-  "Bash(git -C:*)",
-  "Bash(git worktree:*)",
   "Bash(reviewonator --help:*)",
   "Bash(reviewonator https:*)",
   "Bash(reviewonator wait:*)",
@@ -29,13 +27,20 @@ function pathPattern(path: string, home: string): string {
   return `/${trimmed}/**`;
 }
 
+/**
+ * The rules a background review agent needs. It reads the repository from the context directory and writes only in its
+ * work directory; the watcher prepares the clone itself, so no git rule is needed (`git -C` runs any command).
+ */
 export function requiredAllowRules(input: { stateDir: string; workingDirectories: string[]; home: string }): string[] {
-  const state = pathPattern(input.stateDir, input.home);
+  const clones = pathPattern(join(input.stateDir, "watch", "clones"), input.home);
+  const work = pathPattern(join(input.stateDir, "watch", "work"), input.home);
   const rules = [
     ...COMMAND_RULES,
-    `Read(${state})`,
-    `Edit(${state})`,
+    `Read(${clones})`,
     ...input.workingDirectories.map((directory) => `Read(${pathPattern(directory, input.home)})`),
+    `Read(${work})`,
+    `Edit(${work})`,
+    `Write(${work})`,
   ];
   return [...new Set(rules)];
 }

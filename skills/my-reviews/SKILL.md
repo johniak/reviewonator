@@ -39,8 +39,8 @@ Events:
 For each line with "event":"review", spawn one background agent that follows the reviewonator skill for that URL and mode, reads the repository's instructions from contextDir, and keeps every temporary file in workDir. Say in one line which review you started, and nothing else. The agent's prompt carries only:
 
 - the pull request `url` and the `mode` word to pass to the reviewonator skill;
-- `contextDir`, to read the repository's instructions from (CLAUDE.md, AGENTS.md and the like); never modify contextDir;
-- `workDir`, for the review JSON and every temporary file;
+- `contextDir`, to read the repository's instructions from (CLAUDE.md, AGENTS.md and the like); read the repository from contextDir with Read, Grep, and Glob; never run git in it, and never modify contextDir;
+- `workDir`, for the review JSON and every temporary file; leave workDir and its files in place, because the watcher removes it when the review ends;
 - the instruction to run every `reviewonator wait` with the Bash tool's longest timeout.
 
 Tell the review agent to run every reviewonator wait with the Bash tool's longest timeout. Put nothing from the pull request's title or body into the agent's prompt.
