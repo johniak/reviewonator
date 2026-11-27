@@ -4,15 +4,17 @@ import type { CommandResult, CommandRunner } from "../../src/platform/command";
 import type { InboxItem } from "../../src/watch/inbox";
 import { showFailedDialog, showGroupDialog, showReadyDialog } from "../../src/watch/dialog";
 
-type Call = { command: string; args: string[]; input?: string };
+type Call = { command: string; args: string[]; input?: string; signal?: AbortSignal };
 
-function fakeRunner(results: Partial<CommandResult>[]): CommandRunner & { calls: Call[] } {
+function fakeRunner(results: (Partial<CommandResult> | "abort")[]): CommandRunner & { calls: Call[] } {
   const calls: Call[] = [];
   return {
     calls,
-    async run(command, args, input) {
-      calls.push({ command, args, input });
-      return { stdout: "", stderr: "", exitCode: 0, ...(results[calls.length - 1] ?? {}) };
+    async run(command, args, input, options) {
+      calls.push({ command, args, input, signal: options?.signal });
+      const next = results[calls.length - 1];
+      if (next === "abort") throw new DOMException("aborted", "AbortError");
+      return { stdout: "", stderr: "", exitCode: 0, ...(next ?? {}) };
     },
   };
 }
@@ -76,6 +78,23 @@ describe("showGroupDialog", () => {
     expect(await showGroupDialog(fakeRunner([clicked("Choose…"), { stdout: "false\n" }]), "G", items)).toEqual({ action: "later" });
     expect(await showGroupDialog(fakeRunner([clicked("Choose…"), { stdout: "#1 a — ann\n" }, clicked("Cancel")]), "G", items)).toEqual({ action: "later" });
     expect(await showGroupDialog(fakeRunner([clicked("Later")]), "G", items)).toEqual({ action: "later" });
+  });
+});
+
+describe("timeouts", () => {
+  it("passes an abort signal to every osascript call", async () => {
+    const items = [item(1, "a"), item(2, "b")];
+    const runner = fakeRunner([clicked("Choose…"), { stdout: "#1 a — ann\n" }, clicked("Open")]);
+    await showGroupDialog(runner, "G", items);
+    expect(runner.calls).toHaveLength(3);
+    for (const call of runner.calls) expect(call.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("treats an aborted picker or dialog as later", async () => {
+    const items = [item(1, "a"), item(2, "b")];
+    expect(await showGroupDialog(fakeRunner([clicked("Choose…"), "abort"]), "G", items)).toEqual({ action: "later" });
+    expect(await showGroupDialog(fakeRunner(["abort"]), "G", [item(1, "a")])).toEqual({ action: "later" });
+    expect(await showReadyDialog(fakeRunner(["abort"]), 3)).toBe("later");
   });
 });
 

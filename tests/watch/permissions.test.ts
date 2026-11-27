@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -68,5 +68,21 @@ describe("addAllowRules", () => {
     const { env, path } = await settings("{ not json");
     await expect(addAllowRules(["A"], env)).rejects.toThrow(/settings/i);
     expect(await readFile(path, "utf8")).toBe("{ not json");
+  });
+
+  it("keeps the file mode", async () => {
+    const { env, path } = await settings("{}");
+    await chmod(path, 0o600);
+    await addAllowRules(["A"], env);
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+  });
+
+  it("writes through a symlink and leaves it a symlink", async () => {
+    const { path: target } = await settings("{}");
+    const link = `${target}.link`;
+    await symlink(target, link);
+    await addAllowRules(["A"], { REVIEWONATOR_CLAUDE_SETTINGS: link });
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await readFile(target, "utf8"))).toEqual({ permissions: { allow: ["A"] } });
   });
 });

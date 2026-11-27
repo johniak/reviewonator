@@ -1,4 +1,4 @@
-import type { CommandRunner } from "../platform/command";
+import type { CommandResult, CommandRunner } from "../platform/command";
 import type { InboxItem } from "./inbox";
 
 export type DialogChoice = { action: "open" | "review" | "later"; item?: InboxItem };
@@ -24,9 +24,22 @@ const LIST_SCRIPT = `on run argv
 end run
 `;
 
+/** A little longer than `giving up after 120`; it also bounds the list picker, which has no timeout of its own. */
+export const DIALOG_TIMEOUT_MS = 130_000;
+
+/** Runs one osascript program; a failure, a kill, or an abort is `undefined`. */
+async function osascript(runner: CommandRunner, script: string, args: string[]): Promise<CommandResult | undefined> {
+  try {
+    const result = await runner.run("osascript", ["-", ...args], script, { signal: AbortSignal.timeout(DIALOG_TIMEOUT_MS) });
+    return result.exitCode === 0 ? result : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function ask(runner: CommandRunner, script: string, args: string[]): Promise<string> {
-  const result = await runner.run("osascript", ["-", ...args], script);
-  if (result.exitCode !== 0) return "Later";
+  const result = await osascript(runner, script, args);
+  if (!result) return "Later";
   if (/gave up:true/.test(result.stdout)) return "Later";
   return /button returned:([^,\n]*)/.exec(result.stdout)?.[1] ?? "Later";
 }
@@ -41,9 +54,8 @@ export async function showGroupDialog(runner: CommandRunner, title: string, item
   const lines = items.map(itemLine);
   const first = await ask(runner, buttonScript(["Later", "Choose…"], "Choose…"), [title, lines.join("\n")]);
   if (first !== "Choose…") return { action: "later" };
-  const listed = await runner.run("osascript", ["-", title, "Choose a pull request", ...lines], LIST_SCRIPT);
-  const picked = listed.stdout.replace(/\n$/, "");
-  const index = listed.exitCode === 0 ? lines.indexOf(picked) : -1;
+  const listed = await osascript(runner, LIST_SCRIPT, [title, "Choose a pull request", ...lines]);
+  const index = listed ? lines.indexOf(listed.stdout.replace(/\n$/, "")) : -1;
   if (index < 0) return { action: "later" };
   const item = items[index];
   return choiceFor(await ask(runner, buttonScript(["Cancel", "Review", "Open"], "Open"), [title, lines[index]]), item);

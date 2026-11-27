@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -70,13 +70,15 @@ export async function missingAllowRules(required: string[], env: NodeJS.ProcessE
 }
 
 export async function addAllowRules(rules: string[], env: NodeJS.ProcessEnv): Promise<void> {
-  const path = settingsPath(env);
+  const path = await realpath(settingsPath(env)).catch(() => settingsPath(env));
+  const mode = await stat(path).then((info) => info.mode & 0o777, () => 0o600);
   const settings = await readSettings(path);
   const permissions = (typeof settings.permissions === "object" && settings.permissions !== null ? settings.permissions : {}) as Record<string, unknown>;
   const allow = [...new Set([...allowList(settings), ...rules])];
   const next = { ...settings, permissions: { ...permissions, allow } };
   await mkdir(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`);
+  await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode });
+  await chmod(temporary, mode);
   await rename(temporary, path);
 }
