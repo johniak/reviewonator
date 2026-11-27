@@ -1,5 +1,5 @@
 import { readLiveState } from "../server/live-state";
-import { repositoryWatch, type GroupSettings, type Rule, type WatchConfig } from "./config";
+import { RESURFACE_GROUP_NAME, repositoryWatch, type GroupSettings, type Rule, type WatchConfig } from "./config";
 import type { WatchGitHub } from "./github";
 import type { WatchedPullRequest } from "./pull-request";
 import { readReviewRecord, type ReviewRecordStatus } from "./records";
@@ -22,8 +22,6 @@ export type InboxItem = {
 
 export type InboxGroup = { name: string; resurface: boolean; settings: GroupSettings; items: InboxItem[] };
 export type Inbox = { repo: string; configured: boolean; groups: InboxGroup[] };
-
-export const RESURFACE_GROUP_NAME = "Worth another look";
 
 export async function buildInbox(
   repo: string,

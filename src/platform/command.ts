@@ -4,8 +4,11 @@ export type CommandResult = {
   exitCode: number;
 };
 
-/** `signal` kills the command; `inheritOutput` connects it to the terminal, input included, and returns empty output. */
-export type RunOptions = { signal?: AbortSignal; inheritOutput?: boolean };
+/**
+ * `signal` kills the command; `inheritOutput` connects it to the terminal, input included, and returns empty output;
+ * `cwd` runs it in another directory.
+ */
+export type RunOptions = { signal?: AbortSignal; inheritOutput?: boolean; cwd?: string };
 
 export interface CommandRunner {
   run(command: string, args: string[], input?: string, options?: RunOptions): Promise<CommandResult>;
@@ -19,6 +22,7 @@ export class BunCommandRunner implements CommandRunner {
       stdout: output,
       stderr: output,
       signal: options.signal,
+      cwd: options.cwd,
     });
     const [stdout, stderr, exitCode] = await Promise.all([
       process.stdout ? new Response(process.stdout).text() : "",

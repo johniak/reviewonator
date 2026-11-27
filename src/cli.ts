@@ -21,6 +21,7 @@ import { buildInbox, renderInbox } from "./watch/inbox";
 import { WatchGitHub } from "./watch/github";
 import { bootTime, releaseWatchLock } from "./watch/lock";
 import { reportFailedReview, runWatch, WATCH_NEEDS_MACOS } from "./watch/watcher";
+import { runWatchSetup } from "./watch/wizard";
 import type { WatchConfig } from "./watch/config";
 import { GhReleaseSource } from "./update/releases";
 import { runUpdate } from "./update/self-update";
@@ -43,6 +44,7 @@ Usage:
   reviewonator deliver <PR_URL> --review-file <PATH> [--final]
   reviewonator inbox [owner/repo] [--json]
   reviewonator watch [--events]
+  reviewonator watch setup [owner/repo]
   reviewonator watch report <PR_URL> --failed <REASON>
   reviewonator setup [--targets claude,codex] [--comment-language L] [--reviewer-language L] [--mode full|early] [--reconfigure]
                      [--claude-skill-dir DIR] [--codex-skill-dir DIR]
@@ -95,8 +97,9 @@ async function main(): Promise<void> {
   if (positionals[0] === "setup") {
     if (positionals.length !== 1) throw new Error(help);
     const prompter = createStdinPrompter();
-    const interactive = Boolean(process.stdin.isTTY) || process.env.REVIEWONATOR_INTERACTIVE === "1";
+    const interactive = isInteractive();
     const log = (line: string) => process.stdout.write(`${line}\n`);
+    const runner = new BunCommandRunner();
     try {
       await runSetup({
         targets: values.targets,
@@ -114,13 +117,14 @@ async function main(): Promise<void> {
         interactive,
         prompter,
         log,
+        watch: { github: new WatchGitHub(runner), runner, platform: currentPlatform(), cwd: process.cwd() },
       });
       const installMethod = await detectInstallMethod(process.execPath);
       if (installMethod.kind === "homebrew") {
         await removeOtherExecutables({
           executablePath: installMethod.executablePath,
           env: process.env,
-          runner: new BunCommandRunner(),
+          runner,
           interactive,
           prompter,
           log,
@@ -165,6 +169,11 @@ async function main(): Promise<void> {
   }
 
   if (positionals[0] === "watch") {
+    if (positionals[1] === "setup") {
+      if (positionals.length > 3) throw new Error(help);
+      await watchSetup(positionals[2]);
+      return;
+    }
     if (positionals[1] === "report") {
       if (!positionals[2] || positionals.length !== 3 || !values.failed?.trim()) throw new Error(help);
       await reportFailedReview(positionals[2], values.failed, process.env);
@@ -291,10 +300,42 @@ async function showInbox(repoArgument: string | undefined, json: boolean): Promi
   process.stdout.write(json ? `${JSON.stringify(inboxes)}\n` : renderInbox(inboxes));
 }
 
+function isInteractive(): boolean {
+  return Boolean(process.stdin.isTTY) || process.env.REVIEWONATOR_INTERACTIVE === "1";
+}
+
+/** Tests replace the platform; the watcher and the wizard themselves never read process.platform. */
+function currentPlatform(): NodeJS.Platform {
+  return (process.env.REVIEWONATOR_TEST_PLATFORM || process.platform) as NodeJS.Platform;
+}
+
+async function watchSetup(repo: string | undefined): Promise<void> {
+  // A non-interactive setup does not configure watching.
+  if (!isInteractive()) {
+    process.stderr.write("reviewonator watch setup needs an interactive terminal.\n");
+    process.exitCode = 1;
+    return;
+  }
+  const runner = new BunCommandRunner();
+  const prompter = createStdinPrompter();
+  try {
+    await runWatchSetup(repo, {
+      github: new WatchGitHub(runner),
+      prompter,
+      runner,
+      env: process.env,
+      platform: currentPlatform(),
+      log: (line) => process.stdout.write(`${line}\n`),
+      cwd: process.cwd(),
+    });
+  } finally {
+    prompter.close?.();
+  }
+}
+
 async function watch(events: boolean): Promise<void> {
   const config = await readConfig(process.env);
-  // Tests replace the platform to check the refusal; the watcher itself never reads process.platform.
-  const platform = (process.env.REVIEWONATOR_TEST_PLATFORM || process.platform) as NodeJS.Platform;
+  const platform = currentPlatform();
   if (!config) throw new Error(WATCH_NEEDS_MACOS);
   const runner = new BunCommandRunner();
   const stop = new AbortController();

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -25,6 +25,16 @@ describe("BunCommandRunner", () => {
     );
 
     expect(output).toBe("answer: early\n");
+  });
+
+  it("runs a command in the given directory", async () => {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "reviewonator-command-cwd-")));
+    const output = await runWithInput(
+      `const result = await new BunCommandRunner().run("pwd", [], undefined, { cwd: ${JSON.stringify(directory)} });\nprocess.stdout.write(result.stdout);`,
+      "",
+    );
+
+    expect(output).toBe(`${directory}\n`);
   });
 
   it("keeps the input closed for a command whose output is captured", async () => {

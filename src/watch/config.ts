@@ -2,6 +2,9 @@ import { z } from "zod";
 
 export class InvalidWatchConfigError extends Error {}
 
+/** The built-in group of reviewed pull requests that are worth another look. */
+export const RESURFACE_GROUP_NAME = "Worth another look";
+
 const pattern = z.string().refine(isRegularExpression, { error: (issue) => `invalid regular expression "${String(issue.input)}"` });
 
 const filterSchema = z.strictObject({
@@ -40,7 +43,7 @@ const ruleSchema = z.strictObject({
 const repositorySchema = z.strictObject({
   workingDirectory: z.string().min(1).optional(),
   ignore: z.array(filterSchema).default([]),
-  rules: z.array(ruleSchema).default([]),
+  rules: z.array(ruleSchema).superRefine(uniqueGroupNames).default([]),
   resurface: groupSettingsSchema.prefault({}),
 });
 
@@ -65,9 +68,14 @@ export type Rule = z.infer<typeof ruleSchema>;
 export type RepositoryWatch = z.infer<typeof repositorySchema>;
 export type WatchConfig = z.infer<typeof watchConfigSchema>;
 
+/** A group's settings with every default applied. */
+export function defaultGroupSettings(): GroupSettings {
+  return groupSettingsSchema.parse({});
+}
+
 /** The groups used for a repository that has no configuration of its own. */
 export function defaultRepositoryWatch(): RepositoryWatch {
-  const group = groupSettingsSchema.parse({});
+  const group = defaultGroupSettings();
   return {
     ignore: [],
     rules: [{ name: "Awaiting your review", match: { requested: "me-or-team" }, ...group, remindEveryMinutes: 60 }],
@@ -84,6 +92,16 @@ export function parseWatchConfig(input: unknown): WatchConfig {
   const result = watchConfigSchema.safeParse(input);
   if (result.success) return result.data;
   throw new InvalidWatchConfigError(result.error.issues.map((issue) => `${describeLocation(input, issue.path)}${issue.message}`).join("\n"));
+}
+
+/** Dialogs, reminders, and the watcher's state know a group by its name, so two groups must never share one. */
+function uniqueGroupNames(rules: { name: string }[], context: z.RefinementCtx): void {
+  rules.forEach((rule, index) => {
+    const message = rule.name === RESURFACE_GROUP_NAME
+      ? `"${RESURFACE_GROUP_NAME}" is the built-in group for reviewed pull requests`
+      : rules.findIndex((other) => other.name === rule.name) < index ? `another rule is already named "${rule.name}"` : undefined;
+    if (message) context.addIssue({ code: "custom", message, path: [index, "name"] });
+  });
 }
 
 function isRegularExpression(value: string): boolean {

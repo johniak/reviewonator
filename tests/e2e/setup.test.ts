@@ -27,6 +27,7 @@ async function isolatedEnv() {
       REVIEWONATOR_CLAUDE_SKILL_DIR: join(root, "claude"),
       REVIEWONATOR_CODEX_SKILL_DIR: join(root, "codex"),
       REVIEWONATOR_STATE_DIR: join(root, "state"),
+      REVIEWONATOR_CLAUDE_SETTINGS: join(root, "claude-settings.json"),
       REVIEWONATOR_NO_UPDATE_CHECK: "1",
     },
   };
@@ -115,7 +116,7 @@ describe("reviewonator setup end-to-end", () => {
     });
     let stderr = "";
     child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
-    child.stdin.write("1,2\nGerman\nFrench\n2\n");
+    child.stdin.write("1,2\nGerman\nFrench\n2\n\n");
 
     const exitCode = await new Promise<number | null>((resolveExit, reject) => {
       const timer = setTimeout(() => {
@@ -130,6 +131,7 @@ describe("reviewonator setup end-to-end", () => {
     expect(stderr).toContain("Language for comments published to GitHub [English]: ");
     expect(stderr).toContain("Language for private reviewer notes [English]: ");
     expect(stderr).toContain("Select a mode [1]: ");
+    expect(stderr).toContain("Set up my-reviews for a repository now? [y/N] ");
     expect(JSON.parse(await readFile(join(root, "config", "config.json"), "utf8"))).toMatchObject({
       targets: ["claude", "codex"],
       languages: { comments: "German", reviewerNotes: "French" },

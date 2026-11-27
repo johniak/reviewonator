@@ -322,8 +322,42 @@ describe("Reviewonator CLI end-to-end", () => {
     it("lists watch and watch report in the help text", async () => {
       const { stdout } = await run("bun", ["src/cli.ts", "--help"], { cwd: process.cwd() });
       expect(stdout).toContain("reviewonator watch [--events]");
+      expect(stdout).toContain("reviewonator watch setup [owner/repo]");
       expect(stdout).toContain("reviewonator watch report <PR_URL> --failed <REASON>");
     });
+
+    it("refuses watch setup without an interactive terminal", async () => {
+      const env = await watchEnv();
+      const failure = await run("bun", ["src/cli.ts", "watch", "setup", "acme/widgets"], { cwd: process.cwd(), env })
+        .then(() => null, (error: { code: number; stderr: string; stdout: string }) => error);
+      expect(failure?.code).toBe(1);
+      expect(failure?.stderr).toBe("reviewonator watch setup needs an interactive terminal.\n");
+      expect(failure?.stdout).toBe("");
+    });
+
+    it("saves the proposed groups for the repository of the current directory", async () => {
+      const env = await watchEnv({ REVIEWONATOR_INTERACTIVE: "1", REVIEWONATOR_TEST_PLATFORM: "linux" });
+      const config = { version: 2, targets: ["claude"], skillRoots: {}, languages: { comments: "English", reviewerNotes: "English" }, mode: "early" };
+      await writeFile(join(env.REVIEWONATOR_CONFIG_DIR!, "config.json"), JSON.stringify(config));
+      const child = spawn("bun", ["src/cli.ts", "watch", "setup"], { cwd: process.cwd(), env, stdio: ["pipe", "pipe", "pipe"] });
+      activeChildren.add(child);
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+      child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+      child.stdin.end("\n");
+
+      // "close" waits for the output as well as the exit.
+      expect(await new Promise((done) => child.once("close", done))).toBe(0);
+      expect(stderr).toBe("Use these groups? [Y/n] ");
+      expect(stdout).toContain("acme/widgets looks like this:\n");
+      const saved = JSON.parse(await readFile(join(env.REVIEWONATOR_CONFIG_DIR!, "config.json"), "utf8"));
+      expect(saved).toMatchObject({ ...config, watch: { pollMinutes: 5, maxConcurrentReviews: 1, readyExpiresHours: 24 } });
+      expect(saved.watch.repositories["acme/widgets"].rules).toMatchObject([
+        { name: "Awaiting your review", notify: "none" },
+        { name: "No reviewer requested", notify: "none" },
+      ]);
+    }, 15_000);
   });
 
   it("does not offer updates from a development run", async () => {

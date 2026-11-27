@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { runWatchSetup, type WatchSetupDeps } from "../watch/wizard";
 import {
   defaultSkillRoots,
   parseMode,
@@ -42,6 +43,8 @@ export type SetupContext = {
   interactive: boolean;
   prompter: Prompter;
   log: (line: string) => void;
+  /** What the my-reviews setup offered at the end needs besides the prompter, the environment, and the log. */
+  watch: Pick<WatchSetupDeps, "github" | "runner" | "platform" | "cwd">;
 };
 
 const TARGET_PROMPT = "Install the Reviewonator skill for:\n  1) Claude Code\n  2) Codex\nSelect one or more targets (comma-separated, for example 1,2)";
@@ -134,7 +137,20 @@ export async function runSetup(options: SetupOptions, context: SetupContext): Pr
   context.log(`GitHub comment language: ${languages.comments}`);
   context.log(`Private reviewer note language: ${languages.reviewerNotes}`);
   context.log(mode ? `Default review mode: ${mode === "early" ? "Early" : "Full"}` : MODE_HINT);
+  if (context.interactive && targets.includes("claude")) await offerWatchSetup(context);
   return config;
+}
+
+async function offerWatchSetup(context: SetupContext): Promise<void> {
+  const { env, prompter, log } = context;
+  if (!/^y(es)?$/i.test((await prompter.ask("Set up my-reviews for a repository now? [y/N] ")).trim())) return;
+  try {
+    await runWatchSetup(undefined, { ...context.watch, env, prompter, log });
+  } catch (error) {
+    // The skills are installed by now, so a repository that cannot be set up must not fail the whole setup.
+    log(error instanceof Error ? error.message : String(error));
+    log("Run reviewonator watch setup to try again.");
+  }
 }
 
 async function installAlias(target: Target, root: string, context: SetupContext): Promise<void> {

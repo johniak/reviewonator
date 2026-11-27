@@ -1,14 +1,40 @@
 // @vitest-environment node
 
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
-import { describe, expect, it } from "vitest";
+import { delimiter, join, relative, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readConfig, writeConfig, type InstallConfig } from "../../src/install/config";
 import type { Prompter } from "../../src/install/prompt";
 import { runSetup, type SetupContext } from "../../src/install/setup";
+import type { CommandRunner } from "../../src/platform/command";
 import { parseWatchConfig } from "../../src/watch/config";
+import { WatchGitHub } from "../../src/watch/github";
 import { readSkillMarker, type SkillFile } from "../../src/install/skill";
+
+const fixtureDir = resolve("tests/e2e/fixtures");
+const originalPath = process.env.PATH;
+
+beforeEach(() => {
+  process.env.PATH = `${fixtureDir}${delimiter}${originalPath}`;
+});
+
+afterEach(() => {
+  process.env.PATH = originalPath;
+  delete process.env.REVIEWONATOR_TEST_GH_FAIL;
+});
+
+/** The my-reviews wizard reads GitHub through the fake `gh` fixture, which runs through child_process under vitest. */
+const runner: CommandRunner = {
+  run: (command, args, _input, options) =>
+    new Promise((resolveRun) => {
+      execFile(command, args, { cwd: options?.cwd }, (error, stdout, stderr) => {
+        resolveRun({ stdout, stderr, exitCode: error && typeof error.code === "number" ? error.code : error ? 1 : 0 });
+      });
+    }),
+};
+const OFFER = "Set up my-reviews for a repository now? [y/N] ";
 
 const files: SkillFile[] = [
   {
@@ -40,6 +66,10 @@ async function setupFixture() {
     REVIEWONATOR_CONFIG_DIR: join(root, "config"),
     REVIEWONATOR_CLAUDE_SKILL_DIR: claudeRoot,
     REVIEWONATOR_CODEX_SKILL_DIR: codexRoot,
+    // The my-reviews wizard that setup offers must never reach the real home directory.
+    REVIEWONATOR_STATE_DIR: join(root, "state"),
+    REVIEWONATOR_CLAUDE_SETTINGS: join(root, "claude-settings.json"),
+    HOME: root,
   };
   const lines: string[] = [];
   const context = (prompter: Prompter, interactive = true, extraEnv: NodeJS.ProcessEnv = {}): SetupContext => ({
@@ -50,6 +80,7 @@ async function setupFixture() {
     interactive,
     prompter,
     log: (line) => lines.push(line),
+    watch: { github: new WatchGitHub(runner), runner, platform: "linux", cwd: root },
   });
   return { root, claudeRoot, codexRoot, env, lines, context };
 }
@@ -81,7 +112,7 @@ async function existingConfig(fixture: Awaited<ReturnType<typeof setupFixture>>)
 describe("reviewonator setup", () => {
   it("prompts for targets and both languages on first interactive setup", async () => {
     const fixture = await setupFixture();
-    const prompter = new ScriptedPrompter(["1,2", "German", "French", "2"]);
+    const prompter = new ScriptedPrompter(["1,2", "German", "French", "2", ""]);
 
     await runSetup({}, fixture.context(prompter));
 
@@ -90,6 +121,7 @@ describe("reviewonator setup", () => {
       "Language for comments published to GitHub [English]: ",
       "Language for private reviewer notes [English]: ",
       MODE_PROMPT,
+      OFFER,
     ]);
     expect(await readConfig(fixture.env)).toEqual({
       version: 2,
@@ -109,12 +141,15 @@ describe("reviewonator setup", () => {
     expect(fixture.lines).toContain("Private reviewer note language: French");
   });
 
-  it("never prompts when a config exists", async () => {
+  it("asks only whether to set up my-reviews when a config exists", async () => {
     const fixture = await setupFixture();
     await existingConfig(fixture);
     await writeFile(join(fixture.claudeRoot, "reviewonator", "references", "review-schema.md"), "stale");
+    const prompter = new ScriptedPrompter([""]);
 
-    await runSetup({}, fixture.context(new ScriptedPrompter()));
+    await runSetup({}, fixture.context(prompter));
+
+    expect(prompter.questions).toEqual([OFFER]);
 
     expect(await readFile(join(fixture.claudeRoot, "reviewonator", "references", "review-schema.md"), "utf8")).toBe("# Schema\n");
     expect(await skillText(fixture.codexRoot)).toContain(languagesIn("German", "French"));
@@ -129,14 +164,14 @@ describe("reviewonator setup", () => {
     await runSetup({}, fixture.context(new ScriptedPrompter(), false));
     expect((await readConfig(fixture.env))?.watch).toEqual(watch);
 
-    await runSetup({ reconfigure: true }, fixture.context(new ScriptedPrompter(["", "", "", ""])));
+    await runSetup({ reconfigure: true }, fixture.context(new ScriptedPrompter(["", "", "", "", ""])));
     expect((await readConfig(fixture.env))?.watch).toEqual(watch);
   });
 
   it("reconfigure prompts with the current values as defaults", async () => {
     const fixture = await setupFixture();
     await existingConfig(fixture);
-    const prompter = new ScriptedPrompter(["", "", "", ""]);
+    const prompter = new ScriptedPrompter(["", "", "", "", ""]);
 
     await runSetup({ reconfigure: true }, fixture.context(prompter));
 
@@ -152,7 +187,7 @@ describe("reviewonator setup", () => {
   it("offers the saved mode as the default when reconfiguring", async () => {
     const fixture = await setupFixture();
     await runSetup({ targets: "claude", mode: "early" }, fixture.context(new ScriptedPrompter(), false));
-    const prompter = new ScriptedPrompter(["", "", "", ""]);
+    const prompter = new ScriptedPrompter(["", "", "", "", ""]);
 
     await runSetup({ reconfigure: true }, fixture.context(prompter));
 
@@ -170,7 +205,7 @@ describe("reviewonator setup", () => {
   ])("accepts the mode answer %j as %s", async (answer, mode) => {
     const fixture = await setupFixture();
 
-    await runSetup({ targets: "claude", commentLanguage: "German", reviewerLanguage: "French" }, fixture.context(new ScriptedPrompter([answer])));
+    await runSetup({ targets: "claude", commentLanguage: "German", reviewerLanguage: "French" }, fixture.context(new ScriptedPrompter([answer, ""])));
 
     expect((await readConfig(fixture.env))?.mode).toBe(mode);
     expect(await skillText(fixture.claudeRoot)).toContain(`Review mode configuration: the default review mode is ${mode}.`);
@@ -191,14 +226,14 @@ describe("reviewonator setup", () => {
       .rejects.toThrow("Unknown review mode: fast. Use full or early.");
   });
 
-  it("asks only the mode question when the saved configuration has no mode", async () => {
+  it("asks only the mode question and the my-reviews offer when the saved configuration has no mode", async () => {
     const fixture = await setupFixture();
     await runSetup({ targets: "claude,codex", commentLanguage: "German", reviewerLanguage: "French" }, fixture.context(new ScriptedPrompter(), false));
-    const prompter = new ScriptedPrompter(["2"]);
+    const prompter = new ScriptedPrompter(["2", ""]);
 
     await runSetup({}, fixture.context(prompter));
 
-    expect(prompter.questions).toEqual([MODE_PROMPT]);
+    expect(prompter.questions).toEqual([MODE_PROMPT, OFFER]);
     const config = await readConfig(fixture.env);
     expect(config).toMatchObject({
       targets: ["claude", "codex"],
@@ -208,21 +243,21 @@ describe("reviewonator setup", () => {
     expect(await skillText(fixture.codexRoot)).toContain("Review mode configuration: the default review mode is early.");
   });
 
-  it("asks nothing when the saved configuration has a mode", async () => {
+  it("asks nothing but the my-reviews offer when the saved configuration has a mode", async () => {
     const fixture = await setupFixture();
     await existingConfig(fixture);
-    const prompter = new ScriptedPrompter();
+    const prompter = new ScriptedPrompter([""]);
 
     await runSetup({}, fixture.context(prompter));
 
-    expect(prompter.questions).toEqual([]);
+    expect(prompter.questions).toEqual([OFFER]);
     expect((await readConfig(fixture.env))?.mode).toBe("full");
   });
 
-  it("takes the mode from --mode or REVIEWONATOR_MODE without prompting", async () => {
+  it("takes the mode from --mode or REVIEWONATOR_MODE without asking for it", async () => {
     const fixture = await setupFixture();
 
-    await runSetup({ targets: "claude", mode: "early" }, fixture.context(new ScriptedPrompter(), true, { REVIEWONATOR_COMMENT_LANGUAGE: "German", REVIEWONATOR_REVIEWER_LANGUAGE: "French" }));
+    await runSetup({ targets: "claude", mode: "early" }, fixture.context(new ScriptedPrompter([""]), true, { REVIEWONATOR_COMMENT_LANGUAGE: "German", REVIEWONATOR_REVIEWER_LANGUAGE: "French" }));
     expect((await readConfig(fixture.env))?.mode).toBe("early");
     expect(fixture.lines).not.toContain(HINT);
 
@@ -270,11 +305,11 @@ describe("reviewonator setup", () => {
     expect(await readSkillMarker(join(fixture.claudeRoot, "reviewonator"))).toBeNull();
   });
 
-  it("flags override the config without prompting", async () => {
+  it("flags override the config without asking for it", async () => {
     const fixture = await setupFixture();
     await existingConfig(fixture);
 
-    await runSetup({ reviewerLanguage: "Japanese" }, fixture.context(new ScriptedPrompter()));
+    await runSetup({ reviewerLanguage: "Japanese" }, fixture.context(new ScriptedPrompter([""])));
 
     expect((await readConfig(fixture.env))?.languages).toEqual({ comments: "German", reviewerNotes: "Japanese" });
     expect(await skillText(fixture.claudeRoot)).toContain(languagesIn("German", "Japanese"));
@@ -284,7 +319,7 @@ describe("reviewonator setup", () => {
     const fixture = await setupFixture();
     await existingConfig(fixture);
 
-    await runSetup({ targets: "claude" }, fixture.context(new ScriptedPrompter()));
+    await runSetup({ targets: "claude" }, fixture.context(new ScriptedPrompter([""])));
 
     expect((await readConfig(fixture.env))?.targets).toEqual(["claude"]);
     expect(await readSkillMarker(join(fixture.codexRoot, "reviewonator"))).toBeNull();
@@ -385,5 +420,45 @@ describe("reviewonator setup", () => {
     expect(await readFile(join(own, "SKILL.md"), "utf8")).toBe("user-owned");
     expect(await readSkillMarker(join(fixture.claudeRoot, "reviewonator"))).toEqual({ managed: true, version: "0.8.0" });
     expect(fixture.lines).toContain(`Kept your own skill at ${own}; the rr alias was not installed.`);
+  });
+
+  it("runs the my-reviews setup at the end when the answer is yes", async () => {
+    const fixture = await setupFixture();
+    await existingConfig(fixture);
+    const prompter = new ScriptedPrompter(["y", ""]);
+
+    await runSetup({}, fixture.context(prompter));
+
+    // Off macOS the wizard asks only whether to use the proposed groups, for the repository of the current directory.
+    expect(prompter.questions).toEqual([OFFER, "Use these groups? [Y/n] "]);
+    expect(fixture.lines).toContain("acme/widgets looks like this:");
+    const config = await readConfig(fixture.env);
+    expect(config).toMatchObject({ targets: ["claude", "codex"], languages: { comments: "German", reviewerNotes: "French" }, mode: "full" });
+    expect(config?.watch?.repositories["acme/widgets"]?.rules.map((rule) => rule.name)).toEqual(["Awaiting your review", "No reviewer requested"]);
+  });
+
+  it("does not offer my-reviews without the Claude Code target", async () => {
+    const fixture = await setupFixture();
+    const prompter = new ScriptedPrompter(["2", "", "", ""]);
+
+    await runSetup({}, fixture.context(prompter));
+
+    expect(prompter.questions).not.toContain(OFFER);
+    expect((await readConfig(fixture.env))?.targets).toEqual(["codex"]);
+  });
+
+  it("keeps a finished setup when the my-reviews setup fails", async () => {
+    const fixture = await setupFixture();
+    await existingConfig(fixture);
+    process.env.REVIEWONATOR_TEST_GH_FAIL = "1";
+    const prompter = new ScriptedPrompter(["y", "acme/widgets"]);
+
+    await runSetup({}, fixture.context(prompter));
+
+    expect(prompter.questions).toEqual([OFFER, "Repository to watch (owner/repo): "]);
+    // Several reads run at once, so whichever gh call fails first names itself.
+    expect(fixture.lines.at(-2)).toMatch(/^Could not read acme\/widgets from GitHub: gh (api|pr) failed: gh: simulated failure$/);
+    expect(fixture.lines.at(-1)).toBe("Run reviewonator watch setup to try again.");
+    expect((await readConfig(fixture.env))?.watch).toBeUndefined();
   });
 });

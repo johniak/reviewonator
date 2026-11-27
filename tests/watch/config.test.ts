@@ -33,6 +33,16 @@ describe("watch config", () => {
     expect(() => parseWatchConfig(rule({ branch: "main" }))).toThrow(/branch/);
   });
 
+  it("rejects two rules with the same name and names the repository and the rule", () => {
+    const config = { repositories: { "a/b": { rules: [{ name: "X", match: {} }, { name: "Y", match: {} }, { name: "X", match: { requested: "me" } }] } } };
+    expect(() => parseWatchConfig(config)).toThrow('repository a/b, rule "X", name: another rule is already named "X"');
+  });
+
+  it("rejects a rule named after the built-in Worth another look group", () => {
+    const config = { repositories: { "a/b": { rules: [{ name: "Worth another look", match: {} }] } } };
+    expect(() => parseWatchConfig(config)).toThrow('repository a/b, rule "Worth another look", name: "Worth another look" is the built-in group for reviewed pull requests');
+  });
+
   it("rejects a repository key that is not owner/repo", () => {
     expect(() => parseWatchConfig({ repositories: { repo: {} } })).toThrow(/owner\/repo/);
   });
