@@ -30,6 +30,12 @@ case "$1" in
       *) exit 2 ;;
     esac
     ;;
+  repo)
+    case " $* " in
+      *" --jq "*) printf '%s\n' "acme/widgets" ;;
+      *) printf '%s\n' '{"nameWithOwner":"acme/widgets"}' ;;
+    esac
+    ;;
   api)
     case " $* " in
       *"ReviewonatorOpenPullRequests"*"cursor=CURSOR1"*) cat "$FIXTURE_DIR/watch/graphql-page2.json" ;;
@@ -45,7 +51,7 @@ case "$1" in
         if [ "${REVIEWONATOR_TEST_GH_USER_MALFORMED:-}" = "1" ]; then printf '%s\n' '{"nope":1}'; exit 0; fi
         cat "$FIXTURE_DIR/watch/user.json"
         ;;
-      *"/pulls/7/comments"*) cat "$FIXTURE_DIR/watch/pull-comments.json" ;;
+      *"/pulls/1/comments"*|*"/pulls/7/comments"*) cat "$FIXTURE_DIR/watch/pull-comments.json" ;;
       *"/compare/aaa...bbb"*)
         if [ "${REVIEWONATOR_TEST_GH_COMPARE_MISSING:-}" = "1" ]; then
           printf '%s\n' "gh: No commit found for SHA: aaa (HTTP 404)" >&2

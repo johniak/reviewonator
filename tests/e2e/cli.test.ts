@@ -132,6 +132,27 @@ describe("Reviewonator CLI end-to-end", () => {
     expect(stdout).toBe(`Reviewonator ${packageJson.version}\n`);
   });
 
+  it("prints the inbox as JSON for a repository", async () => {
+    const stateDirectory = await mkdtemp(join(tmpdir(), "reviewonator-inbox-e2e-"));
+    const { stdout, stderr } = await run("bun", ["src/cli.ts", "inbox", "acme/widgets", "--json"], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        REVIEWONATOR_NO_UPDATE_CHECK: "1",
+        REVIEWONATOR_STATE_DIR: stateDirectory,
+        REVIEWONATOR_CONFIG_DIR: stateDirectory,
+        PATH: `${fixtureDir}${delimiter}${process.env.PATH}`,
+      },
+    });
+
+    const inboxes = JSON.parse(stdout) as Array<{ repo: string; configured: boolean; groups: Array<{ name: string; items: Array<{ number: number }> }> }>;
+    expect(inboxes).toHaveLength(1);
+    expect(inboxes[0]).toMatchObject({ repo: "acme/widgets", configured: false });
+    expect(inboxes[0].groups.map((group) => group.name)).toEqual(["Awaiting your review", "Worth another look"]);
+    expect(inboxes[0].groups[0].items.map((item) => item.number)).toEqual([1]);
+    expect(stderr).toContain("Using the default groups. Run reviewonator watch setup to choose your own.");
+  });
+
   it("does not offer updates from a development run", async () => {
     const stateDirectory = await mkdtemp(join(tmpdir(), "reviewonator-update-notice-"));
     const process = await startReviewonator({ REVIEWONATOR_NO_UPDATE_CHECK: "", REVIEWONATOR_STATE_DIR: stateDirectory });

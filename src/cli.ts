@@ -14,6 +14,10 @@ import { runSetup } from "./install/setup";
 import { detectInstallMethod } from "./install/install-method";
 import { removeOtherExecutables } from "./install/other-executables";
 import { runUninstall } from "./install/uninstall";
+import { readConfig } from "./install/config";
+import { buildInbox, renderInbox } from "./watch/inbox";
+import { WatchGitHub } from "./watch/github";
+import type { WatchConfig } from "./watch/config";
 import { GhReleaseSource } from "./update/releases";
 import { runUpdate } from "./update/self-update";
 import { UpdateChecker } from "./update/update-check";
@@ -33,6 +37,7 @@ Usage:
   reviewonator wait <PR_URL>
   reviewonator respond <PR_URL> --review-file <PATH>
   reviewonator deliver <PR_URL> --review-file <PATH> [--final]
+  reviewonator inbox [owner/repo] [--json]
   reviewonator setup [--targets claude,codex] [--comment-language L] [--reviewer-language L] [--mode full|early] [--reconfigure]
                      [--claude-skill-dir DIR] [--codex-skill-dir DIR]
   reviewonator update [--force]
@@ -65,6 +70,7 @@ async function main(): Promise<void> {
       "codex-skill-dir": { type: "string" },
       reconfigure: { type: "boolean", default: false },
       force: { type: "boolean", default: false },
+      json: { type: "boolean", default: false },
     },
   });
 
@@ -143,6 +149,12 @@ async function main(): Promise<void> {
   }
 
   const sync = await syncInstalledSkills();
+
+  if (positionals[0] === "inbox") {
+    if (positionals.length > 2) throw new Error(help);
+    await showInbox(positionals[1], values.json);
+    return;
+  }
 
   if (positionals[0] === "wait") {
     if (!positionals[1] || positionals.length !== 2) throw new Error(help);
@@ -234,6 +246,40 @@ async function main(): Promise<void> {
   server.stop(true);
   const printed = result.status === "revision_requested" ? { ...result, review: session.review } : result;
   process.stdout.write(`${JSON.stringify(printed)}\n`);
+}
+
+async function showInbox(repoArgument: string | undefined, json: boolean): Promise<void> {
+  const runner = new BunCommandRunner();
+  const config = (await readConfig(process.env))?.watch;
+  const repos = repoArgument ? [repoArgument] : await defaultInboxRepositories(runner, config);
+  if (repos.length === 0) {
+    process.stderr.write("No repository to show. Run reviewonator watch setup.\n");
+    process.exitCode = 1;
+    return;
+  }
+  const github = new WatchGitHub(runner);
+  const inboxes = [];
+  for (const repo of repos) inboxes.push(await buildInbox(repo, { github, config, env: process.env }));
+  if (inboxes.some((inbox) => !inbox.configured)) {
+    process.stderr.write("Using the default groups. Run reviewonator watch setup to choose your own.\n");
+  }
+  if ((await github.viewer()).teamsUnavailable) {
+    process.stderr.write("Team review requests are not shown: gh cannot read your teams. Run gh auth refresh -s read:org.\n");
+  }
+  process.stdout.write(json ? `${JSON.stringify(inboxes)}\n` : renderInbox(inboxes));
+}
+
+async function defaultInboxRepositories(runner: BunCommandRunner, config: WatchConfig | undefined): Promise<string[]> {
+  const current = await runner.run("gh", ["repo", "view", "--json", "nameWithOwner"]);
+  if (current.exitCode === 0) {
+    try {
+      const { nameWithOwner } = JSON.parse(current.stdout) as { nameWithOwner?: unknown };
+      if (typeof nameWithOwner === "string") return [nameWithOwner];
+    } catch {
+      // Fall back to the configured repositories below.
+    }
+  }
+  return Object.keys(config?.repositories ?? {});
 }
 
 /** Refreshes managed skills after an upgrade; development runs never touch installed skills. */

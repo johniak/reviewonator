@@ -18,10 +18,13 @@ export function liveStateDirectory(env: NodeJS.ProcessEnv = process.env): string
   return join(env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "reviewonator");
 }
 
+/** The file name stem shared by everything saved per pull request. */
+export function liveStateKey(prUrl: string): string {
+  return createHash("sha256").update(normalizePrUrl(prUrl)).digest("hex").slice(0, 24);
+}
+
 export function liveStatePath(prUrl: string, env: NodeJS.ProcessEnv = process.env): string {
-  const normalized = normalizePrUrl(prUrl);
-  const key = createHash("sha256").update(normalized).digest("hex").slice(0, 24);
-  return join(liveStateDirectory(env), `${key}.json`);
+  return join(liveStateDirectory(env), `${liveStateKey(prUrl)}.json`);
 }
 
 export async function writeLiveState(
