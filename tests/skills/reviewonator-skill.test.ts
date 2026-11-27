@@ -99,6 +99,7 @@ describe("Reviewonator skill", () => {
     const skill = await readFile("skills/reviewonator/SKILL.md", "utf8");
 
     expect(skill).toContain("Start `reviewonator <PR_URL> --review-file <JSON_PATH> --live` as a persistent background process");
+    expect(skill).toContain("then wait until it prints the ready URL. When the my-reviews watcher started you, add `--watched` to the command that starts Reviewonator. Do not start a second browser session for later rounds.");
     expect(skill).toContain("do not dump the verdict, findings, or a second review summary into chat");
     expect(skill).toContain("Never publish with `gh pr review` or `gh api` from the skill");
     expect(skill).toContain("requires explicit user confirmation in its UI");

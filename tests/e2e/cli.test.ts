@@ -8,9 +8,9 @@ import { delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ReviewDocument } from "../../src/domain/review";
-import { liveStatePath, writeLiveState } from "../../src/server/live-state";
+import { liveStatePath, readLiveState, writeLiveState } from "../../src/server/live-state";
 import { requiredAllowRules } from "../../src/watch/permissions";
-import { readReviewRecord, writeReviewRecord } from "../../src/watch/records";
+import { readReviewRecord, writeReviewRecord, type ReviewRecord } from "../../src/watch/records";
 
 const fixtureDir = resolve("tests/e2e/fixtures");
 const reviewFile = join(fixtureDir, "review.json");
@@ -364,8 +364,9 @@ describe("Reviewonator CLI end-to-end", () => {
         prUrl: reviewUrl, repo: "acme/widgets", number: 3, headSha: "head3", status: "started", openBrowser: false,
         mode: "full", queuedAt: startedAt, startedAt,
       }, env);
+      // The review agent's own session, started with --watched.
       await writeLiveState({
-        prUrl: reviewUrl, baseUrl: "http://127.0.0.1:9", token: "t", pid: 1, startedAt: new Date().toISOString(), result: { status: "cancelled" },
+        prUrl: reviewUrl, baseUrl: "http://127.0.0.1:9", token: "t", pid: 1, startedAt: new Date().toISOString(), watched: true, result: { status: "cancelled" },
       }, env);
       const failure = await run("bun", ["src/cli.ts", "watch", "report", reviewUrl, "--failed", "denied"], { cwd: process.cwd(), env })
         .then(() => null, (error: { code: number; stderr: string }) => error);
@@ -952,28 +953,28 @@ describe("Reviewonator CLI end-to-end", () => {
       const { stdout } = await run("bun", ["src/cli.ts", "--help"], { cwd: process.cwd() });
       expect(stdout).toContain("reviewonator deliver <PR_URL> --review-file <PATH> [--final]");
       expect(stdout).toContain("[--early]");
+      expect(stdout).toContain("reviewonator <PR_URL> --review-file <PATH> [--live] [--early] [--watched] [--no-open] [--port <PORT>]");
     });
 
-    it.each([
-      ["does not open the browser for an automatic review that asks not to", 0, ""],
-      // A record that outlived its agent's time to start, plus the late hour, belongs to a review that is long gone.
-      ["opens the browser when the automatic review that asked not to is long gone", 5 * 60, "url"],
-    ])("%s", async (_name, startedMinutesAgo, expected) => {
-      const state = await mkdtemp(join(tmpdir(), "reviewonator-e2e-open-"));
-      const bin = await mkdtemp(join(tmpdir(), "reviewonator-e2e-bin-"));
+    /** Starts Reviewonator with fake open commands first on PATH, so no real browser opens. */
+    async function startWithBrowser(args: string[], saved?: Partial<ReviewRecord>) {
+      const temp = await mkdtemp(join(tmpdir(), "reviewonator-e2e-open-"));
+      const bin = join(temp, "bin");
+      await mkdir(bin);
       const captured = join(bin, "captured.txt");
       await writeFile(captured, "");
       for (const name of ["open", "xdg-open"]) {
         await writeFile(join(bin, name), `#!/bin/sh\necho "$@" >> "${captured}"\n`, { mode: 0o755 });
       }
-      const env = { REVIEWONATOR_STATE_DIR: state };
-      const startedAt = new Date(Date.now() - startedMinutesAgo * 60_000).toISOString();
-      await writeReviewRecord({
-        prUrl, repo: "acme/widgets", number: 42, headSha: "abc", status: "started", openBrowser: false,
-        mode: "full", queuedAt: startedAt, startedAt,
-      }, env);
-
-      const child = spawn("bun", ["src/cli.ts", prUrl, "--review-file", reviewFile, "--live", "--port", "0"], {
+      const env = { REVIEWONATOR_STATE_DIR: join(temp, "state") };
+      if (saved) {
+        const startedAt = new Date(Date.now() - 10 * 60_000).toISOString();
+        await writeReviewRecord({
+          prUrl, repo: "acme/widgets", number: 42, headSha: "abc", status: "started", openBrowser: false,
+          mode: "full", queuedAt: startedAt, startedAt, ...saved,
+        }, env);
+      }
+      const child = spawn("bun", ["src/cli.ts", prUrl, "--review-file", await writeStartingFile(temp), "--port", "0", ...args], {
         cwd: process.cwd(),
         env: {
           ...process.env, REVIEWONATOR_NO_UPDATE_CHECK: "1", ...env,
@@ -984,19 +985,71 @@ describe("Reviewonator CLI end-to-end", () => {
       activeChildren.add(child);
       const exit = waitForExit(child);
       let stderr = "";
-      const { baseUrl, token } = await new Promise<{ baseUrl: string; token: string }>((resolveReady, reject) => {
+      child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+      const ready = new Promise<{ baseUrl: string; token: string }>((resolveReady, reject) => {
         const timeout = setTimeout(() => reject(new Error(`Reviewonator did not start. ${stderr}`)), 10_000);
-        child.stderr.on("data", (chunk) => {
-          stderr += chunk.toString();
+        child.stderr.on("data", () => {
           const match = stderr.match(/(http:\/\/127\.0\.0\.1:\d+\/)#([\w-]+)/);
           if (match) { clearTimeout(timeout); resolveReady({ baseUrl: match[1], token: match[2] }); }
         });
+        child.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`Reviewonator exited with ${code}. ${stderr}`)); });
       });
-      await new Promise((done) => setTimeout(done, 500));
-      await authenticatedFetch(baseUrl, token, "/api/cancel", { method: "POST", body: "{}" });
-      await exit;
+      // A refused start never gets ready; the tests that expect it to await it.
+      ready.catch(() => undefined);
+      return { env, exit, ready, captured, stderr: () => stderr };
+    }
 
-      expect(await readFile(captured, "utf8")).toBe(expected === "url" ? `${baseUrl}#${token}\n` : "");
+    /** Lets the started session open the browser, then cancels it and returns what was opened and the live state it saved. */
+    async function finish(started: Awaited<ReturnType<typeof startWithBrowser>>) {
+      const { baseUrl, token } = await started.ready;
+      await new Promise((done) => setTimeout(done, 500));
+      const state = await readLiveState(prUrl, started.env);
+      await authenticatedFetch(baseUrl, token, "/api/cancel", { method: "POST", body: "{}" });
+      await started.exit;
+      return { opened: await readFile(started.captured, "utf8"), url: `${baseUrl}#${token}\n`, state };
+    }
+
+    it.each([
+      ["a running review that asks not to open the browser", ["--live", "--watched"], {}, false],
+      ["an early review that asks not to open the browser", ["--early", "--watched"], { mode: "early" as const }, false],
+      ["a late agent after its review was failed for not starting", ["--live", "--watched"], { status: "failed" as const, failure: "The review agent did not start Reviewonator." }, false],
+      ["a running review that asks to open the browser", ["--live", "--watched"], { openBrowser: true }, true],
+    ])("starts the watcher's own review with --watched: %s", async (_name, args, saved, opens) => {
+      const { opened, url, state } = await finish(await startWithBrowser(args, saved));
+
+      expect(opened).toBe(opens ? url : "");
+      expect(state.watched).toBe(true);
+    }, 30_000);
+
+    it.each([
+      ["a review agent that did not start Reviewonator", { status: "failed" as const, failure: "The review agent did not start Reviewonator." }],
+      ["a running automatic review", {}],
+    ])("opens the browser as always for a review started by hand, beside the record of %s", async (_name, saved) => {
+      const { opened, url, state } = await finish(await startWithBrowser(["--live"], saved));
+
+      expect(opened).toBe(url);
+      expect(state).not.toHaveProperty("watched");
+    }, 30_000);
+
+    it.each([
+      ["no record", undefined],
+      ["a ready review", { status: "ready" as const }],
+      ["a review that failed for another reason", { status: "failed" as const, failure: "A tool was denied." }],
+      ["a finished review", { status: "finished" as const }],
+    ])("refuses --watched without an automatic review waiting for its agent: %s", async (_name, saved) => {
+      const started = await startWithBrowser(["--live", "--watched"], saved);
+
+      expect(await started.exit).toBe(1);
+      expect(started.stderr()).toBe(`No automatic review is waiting for ${prUrl}.\n`);
+      await expect(readFile(liveStatePath(prUrl, started.env), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(started.captured, "utf8")).toBe("");
+    }, 30_000);
+
+    it("refuses --watched without --live or --early", async () => {
+      const started = await startWithBrowser(["--watched"], {});
+
+      expect(await started.exit).toBe(1);
+      expect(started.stderr()).toBe("--watched needs --live or --early.\n");
     }, 30_000);
   });
 });

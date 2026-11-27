@@ -21,6 +21,10 @@ describe("my-reviews skill", () => {
       "For each line with \"event\":\"review\", spawn one background agent that follows the reviewonator skill for that URL and mode, reads the repository's instructions from contextDir, and keeps every temporary file in workDir.",
     );
     expect(skill).toContain("Tell the review agent to run every reviewonator wait with the Bash tool's longest timeout.");
+    expect(skill).toContain("- that the my-reviews watcher started it, so it adds `--watched` to the command that starts Reviewonator.");
+    expect(skill).toContain(
+      "Only a review agent spawned for a review event uses `--watched`; a pull request the user picks from the list is reviewed without it.",
+    );
     expect(skill).toContain(
       "If the review agent cannot finish because a tool was denied, run reviewonator watch report <PR_URL> --failed \"<reason>\".",
     );

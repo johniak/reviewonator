@@ -99,7 +99,7 @@ Publication requires a separate confirmation checkbox. Closing the dialog or can
 
 `/my-reviews` (or `/my-rr`) lists the pull requests that need your review, in the groups that `reviewonator watch setup` proposed and you approved: for example "Awaiting your review", release or hotfix pull requests, and "Worth another look" for reviewed pull requests whose comment of yours is outdated or whose commented file changed. Pick one and the agent starts a review.
 
-`/my-reviews watch` keeps watching from your Claude Code session. It shows a macOS dialog with **Later**, **Review**, and **Open**, can remind you again, and can review automatically in the background so the Reviewonator page is ready when you open it. A pull request that is closed or merged meanwhile is dropped. This needs macOS and Claude Code, and it never writes to GitHub: you still publish from the Reviewonator page after its confirmation dialog.
+`/my-reviews watch` keeps watching from your Claude Code session. It shows a macOS dialog with **Later**, **Review**, and **Open**, can remind you again, and can review automatically in the background so the Reviewonator page is ready when you open it. A review you start yourself opens the browser as always, and the watcher never cancels it. A pull request that is closed or merged meanwhile is dropped. This needs macOS and Claude Code, and it never writes to GitHub: you still publish from the Reviewonator page after its confirmation dialog.
 
 ## Use the same workflow with Claude Code or Codex
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { GroupSettings, WatchConfig } from "../../src/watch/config";
 import type { Inbox, InboxGroup, InboxItem } from "../../src/watch/inbox";
 import type { ReviewRecord } from "../../src/watch/records";
-import { AGENT_DID_NOT_START, agentStartMinutes, planTick, startsQuietly, type Action, type SessionStatus } from "../../src/watch/scheduler";
+import { AGENT_DID_NOT_START, agentStartMinutes, planTick, type Action, type SessionStatus } from "../../src/watch/scheduler";
 import type { WatchState } from "../../src/watch/state";
 
 const now = new Date("2026-11-27T12:00:00.000Z");
@@ -61,9 +61,13 @@ function record(number: number, overrides: Partial<ReviewRecord> = {}): ReviewRe
   };
 }
 
+/** The session the watcher's own review agent started, with --watched. */
 function session(number: number, overrides: Partial<SessionStatus> = {}): SessionStatus {
-  return { prUrl: urlOf(number), reachable: true, open: true, reviewing: false, touchedAt: null, ...overrides };
+  return { prUrl: urlOf(number), reachable: true, open: true, reviewing: false, touchedAt: null, watched: true, ...overrides };
 }
+
+/** A session the user started by hand, without --watched. */
+const own = (number: number, overrides: Partial<SessionStatus> = {}) => session(number, { watched: false, ...overrides });
 
 /** A repository whose automatic group was checked before, whose heads have settled, and whose dialogs were shown. */
 function settled(items: InboxItem[], baseline: Record<string, string> = {}, minutes = 60): WatchState {
@@ -402,7 +406,7 @@ describe("queue", () => {
   });
 
   it("does not queue a review while the user has a live session for the pull request", () => {
-    const { actions } = tick({ inboxes: [inbox([auto([item(1)])])], state: settled([item(1)]), sessions: [session(1)] });
+    const { actions } = tick({ inboxes: [inbox([auto([item(1)])])], state: settled([item(1)]), sessions: [own(1)] });
 
     expect(actions).toEqual([]);
   });
@@ -448,7 +452,7 @@ describe("queue", () => {
 
   it("does not start a review while the user has a live session for the pull request", () => {
     const records = [record(1, { queuedAt: ago(30) }), record(2, { queuedAt: ago(10) })];
-    const { actions } = tick({ ...listed(1, 2), records, sessions: [session(1)] });
+    const { actions } = tick({ ...listed(1, 2), records, sessions: [own(1)] });
 
     expect(actions).toEqual([{ kind: "startReview", record: { ...records[1]!, status: "started", startedAt: now.toISOString() } }]);
   });
@@ -630,28 +634,48 @@ describe("running reviews", () => {
   });
 });
 
-describe("startsQuietly", () => {
-  const started = (minutes: number, overrides: Partial<ReviewRecord> = {}) => record(1, { status: "started", startedAt: ago(minutes), ...overrides });
+describe("sessions the user started", () => {
+  it("never marks ready or cancels a session the user started for a running review", () => {
+    // Pull request 2 has a newer head and pull request 4 is closed; their review agents have not started Reviewonator yet.
+    const records = [
+      record(1, { status: "started", startedAt: ago(20) }),
+      record(2, { status: "started", headSha: "old", startedAt: ago(20) }),
+      record(4, { status: "started", startedAt: ago(20) }),
+    ];
+    const input = { ...listed(1, 2), records, config: config({ maxConcurrentReviews: 3 }) };
 
-  it("keeps the browser closed for an automatic review whose agent may still start Reviewonator", () => {
-    // The agent may start Reviewonator up to an hour after the watcher gave up on it.
-    expect(startsQuietly(started(239), now)).toBe(true);
-    expect(startsQuietly(started(240), now)).toBe(false);
-    expect(startsQuietly(started(119, { mode: "early" }), now)).toBe(true);
-    expect(startsQuietly(started(120, { mode: "early" }), now)).toBe(false);
+    expect(tick({ ...input, sessions: [own(1), own(2), own(4)] }).actions).toEqual([]);
+    expect(tick({ ...input, sessions: [session(1), session(2), session(4)] }).actions.map((action) => action.kind)).toEqual([
+      "markReady", "cancelSession", "cancelSession",
+    ]);
   });
 
-  it("stays quiet for a late agent after its review was failed for not starting", () => {
-    expect(startsQuietly(started(200, { status: "failed", failure: AGENT_DID_NOT_START }), now)).toBe(true);
-    expect(startsQuietly(started(200, { status: "failed", failure: "A tool was denied." }), now)).toBe(false);
+  it("fails a running review whose agent did not start Reviewonator, although the user started a session", () => {
+    const started = record(1, { status: "started", startedAt: ago(180) });
+
+    expect(tick({ ...listed(1), records: [started], sessions: [own(1, { reviewing: true })] }).actions).toEqual([
+      { kind: "markFailed", reason: AGENT_DID_NOT_START, record: { ...started, status: "failed", failure: AGENT_DID_NOT_START, failureShown: true } },
+    ]);
   });
 
-  it("opens the browser for a stale record, a review that asked for it, and no automatic review at all", () => {
-    expect(startsQuietly(started(600), now)).toBe(false);
-    expect(startsQuietly(record(1, { status: "started" }), now)).toBe(false);
-    expect(startsQuietly(started(10, { openBrowser: true }), now)).toBe(false);
-    expect(startsQuietly(started(10, { status: "ready" }), now)).toBe(false);
-    expect(startsQuietly(null, now)).toBe(false);
+  it("does not adopt a session the user started after the review agent did not start Reviewonator", () => {
+    const late = record(1, { status: "failed", startedAt: ago(200), failure: AGENT_DID_NOT_START, failureShown: true });
+    const waiting = record(2, { queuedAt: ago(10) });
+
+    // The failed review holds no slot, so the queued one starts.
+    const { actions } = tick({ ...listed(1, 2), records: [late, waiting], sessions: [own(1, { reviewing: true })] });
+    expect(actions).toEqual([{ kind: "startReview", record: { ...waiting, status: "started", startedAt: now.toISOString() } }]);
+  });
+
+  it("never tells a session the user started about new commits, or expires it", () => {
+    const ready = record(1, { status: "ready", headSha: "old", startedAt: ago(26 * 60), readyAt: ago(25 * 60) });
+    const finished = { kind: "finish", record: { ...ready, status: "finished" } };
+
+    // The ready review's own session is gone, so the review is over.
+    expect(tick({ ...listed(1), records: [ready], sessions: [own(1, { touchedAt: ago(5) })] }).actions).toEqual([finished]);
+    expect(tick({ ...listed(1), records: [{ ...ready, headSha: "head-1" }], sessions: [own(1)] }).actions).toEqual([
+      { ...finished, record: { ...finished.record, headSha: "head-1" } },
+    ]);
   });
 });
 

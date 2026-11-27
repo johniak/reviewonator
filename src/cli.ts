@@ -5,8 +5,8 @@ import favicon from "../web/favicon.svg" with { type: "text" };
 import appHtml from "../web-dist/index.txt" with { type: "text" };
 import { reviewDocumentSchema, validateReviewLocations } from "./domain/review";
 import { GitHubClient } from "./github/client";
-import { readReviewRecord } from "./watch/records";
-import { startsQuietly } from "./watch/scheduler";
+import { readReviewRecord, type ReviewRecord } from "./watch/records";
+import { waitsForAgent } from "./watch/scheduler";
 import { BunCommandRunner, openBrowser } from "./platform/command";
 import { createApp } from "./server/app";
 import { FilePreferenceStore } from "./server/preferences";
@@ -39,7 +39,7 @@ import {
 const help = `Reviewonator — review a GitHub pull request visually
 
 Usage:
-  reviewonator <PR_URL> --review-file <PATH> [--live] [--early] [--no-open] [--port <PORT>]
+  reviewonator <PR_URL> --review-file <PATH> [--live] [--early] [--watched] [--no-open] [--port <PORT>]
   reviewonator wait <PR_URL>
   reviewonator respond <PR_URL> --review-file <PATH>
   reviewonator deliver <PR_URL> --review-file <PATH> [--final]
@@ -67,6 +67,7 @@ async function main(): Promise<void> {
       "review-file": { type: "string" },
       live: { type: "boolean", default: false },
       early: { type: "boolean", default: false },
+      watched: { type: "boolean", default: false },
       final: { type: "boolean", default: false },
       "no-open": { type: "boolean", default: false },
       port: { type: "string" },
@@ -220,6 +221,9 @@ async function main(): Promise<void> {
 
   // An early review is always live: the agent delivers its work to the open session.
   const live = values.live || values.early;
+  if (values.watched && !live) throw new Error("--watched needs --live or --early.");
+  // Only the review agent the watcher started passes --watched, so it is checked before anything starts.
+  const automatic = values.watched ? await waitingAutomaticReview(prUrl) : null;
   if (live) await ensureNoActiveLiveSession(prUrl);
 
   const runner = new BunCommandRunner();
@@ -268,14 +272,14 @@ async function main(): Promise<void> {
       token,
       pid: process.pid,
       startedAt: new Date().toISOString(),
+      ...(automatic ? { watched: true } : {}),
     };
     await writeLiveState(liveState);
     process.stderr.write(`Live discussion is active for ${new URL(prUrl).href}\n`);
   }
 
   // An automatic review that asked not to open the browser waits quietly until the user comes to it.
-  const quiet = live && startsQuietly(await readReviewRecord(prUrl), new Date());
-  if (!values["no-open"] && !quiet) {
+  if (!values["no-open"] && (!automatic || automatic.openBrowser)) {
     await openBrowser(url, runner);
   }
 
@@ -286,6 +290,13 @@ async function main(): Promise<void> {
   server.stop(true);
   const printed = result.status === "revision_requested" ? { ...result, review: session.review } : result;
   process.stdout.write(`${JSON.stringify(printed)}\n`);
+}
+
+/** The watcher's record of the automatic review whose agent runs this start: running, or failed while waiting for it. */
+async function waitingAutomaticReview(prUrl: string): Promise<ReviewRecord> {
+  const record = await readReviewRecord(prUrl);
+  if (!record || !waitsForAgent(record)) throw new Error(`No automatic review is waiting for ${prUrl}.`);
+  return record;
 }
 
 async function showInbox(repoArgument: string | undefined, json: boolean): Promise<void> {

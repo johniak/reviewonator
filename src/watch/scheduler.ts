@@ -7,8 +7,6 @@ export const AGENT_DID_NOT_START = "The review agent did not start Reviewonator.
 /** An early review starts Reviewonator right away; a full review starts it only when every finding is written. */
 const EARLY_AGENT_START_MINUTES = 60;
 const FULL_AGENT_START_MINUTES = 180;
-/** How long after the watcher gave up on an agent it may still start Reviewonator, which then still stays quiet. */
-const LATE_START_MINUTES = 60;
 const MINUTE = 60_000;
 
 /** How long the agent of an automatic review may take to start Reviewonator before its review is failed. */
@@ -16,15 +14,9 @@ export function agentStartMinutes(mode: ReviewRecord["mode"]): number {
   return mode === "early" ? EARLY_AGENT_START_MINUTES : FULL_AGENT_START_MINUTES;
 }
 
-/**
- * True when Reviewonator is started by the agent of an automatic review that asked not to open the browser. A record
- * older than the agent's time to start, plus a late hour, is left over from an earlier review and opens the browser.
- */
-export function startsQuietly(record: ReviewRecord | null, now: Date): boolean {
-  if (!record || record.openBrowser || record.startedAt === undefined) return false;
-  const waiting = record.status === "started" || (record.status === "failed" && record.failure === AGENT_DID_NOT_START);
-  const minutes = (now.getTime() - Date.parse(record.startedAt)) / MINUTE;
-  return waiting && minutes < agentStartMinutes(record.mode) + LATE_START_MINUTES;
+/** A review whose agent may still start Reviewonator with --watched: running, or failed because the agent was late. */
+export function waitsForAgent(record: ReviewRecord): boolean {
+  return record.status === "started" || (record.status === "failed" && record.failure === AGENT_DID_NOT_START);
 }
 
 /**
@@ -32,8 +24,17 @@ export function startsQuietly(record: ReviewRecord | null, now: Date): boolean {
  * - No entry, or `reachable: false`: no session answers. A started review is still being written; a ready one is gone.
  * - `reachable: true, open: false`: the session ended. Report a live state that holds a saved result, and is not older
  *   than the review's start, this way too, because its server has stopped.
+ * - `watched`: the review agent the watcher started opened it with --watched. Only such a session is a review's own;
+ *   any other is the user's, which holds automatic reviews of its pull request back but is never followed.
  */
-export type SessionStatus = { prUrl: string; reachable: boolean; open: boolean; reviewing: boolean; touchedAt: string | null };
+export type SessionStatus = {
+  prUrl: string;
+  reachable: boolean;
+  open: boolean;
+  reviewing: boolean;
+  touchedAt: string | null;
+  watched: boolean;
+};
 
 /** Every record an action carries is the record as it must be saved after the watcher performs the action. */
 export type Action =
@@ -88,7 +89,9 @@ export function planTick(input: TickInput): { actions: Action[]; state: WatchSta
   };
 
   for (const saved of input.records) {
-    const session = sessions.get(saved.prUrl);
+    const found = sessions.get(saved.prUrl);
+    // A review whose pull request has only a session the user started has no session of its own yet.
+    const session = found?.watched ? found : undefined;
     const record = adoptLateSession(saved, session);
     records.set(record.prUrl, record);
     const action = followRecord(record, {

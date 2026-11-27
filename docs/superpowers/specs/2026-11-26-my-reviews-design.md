@@ -180,7 +180,7 @@ The binary starts an automatic review for a pull request when all of these hold:
 
 An automatic review starts at most once per pull request and head commit. A pull request that resurfaces later may start a new one if its group allows it. Pull requests that were already open at the first check do not start automatic reviews *(call 12)*.
 
-The Reviewonator process the agent starts finds the watcher's record for that pull request. When `openBrowser` is false, it does not open the browser. The review is ready:
+The agent starts Reviewonator with `--watched`, and that process finds the watcher's record for that pull request; without a running record, or one failed because the agent was late, it refuses to start. When `openBrowser` is false, it does not open the browser. The watcher follows only sessions started with `--watched`; a live session the user started holds automatic reviews of its pull request back, but the watcher never adopts, cancels, or notifies it. Without `--watched`, Reviewonator opens the browser as it always did. The review is ready:
 
 - in full mode, when its live state file exists, because the agent starts the page only after the whole review;
 - in early mode, when the final delivery has arrived.

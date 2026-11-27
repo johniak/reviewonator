@@ -10,6 +10,8 @@ export type LiveSessionState = {
   token: string;
   pid: number;
   startedAt: string;
+  /** Started with `--watched` by the agent of an automatic review; the watcher follows only such sessions. */
+  watched?: boolean;
   result?: Exclude<SessionResult, { status: "revision_requested" }>;
 };
 

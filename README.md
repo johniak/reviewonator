@@ -183,7 +183,7 @@ Run `reviewonator watch setup` once for each repository. It is interactive: it r
 
 `/my-reviews watch` keeps watching. It runs inside your Claude Code session, which needs the Monitor tool, and checks GitHub every few minutes. When a pull request needs you, it shows a macOS dialog with **Later**, **Review**, and **Open**. The review agents are started by that session, so ask the session to stop watching and it stops. Reviews already running finish on their own.
 
-A group can also review automatically: the agent reviews the pull request in the background and keeps the Reviewonator page ready for you, without opening the browser unless you asked for that. Automatic reviews, and the **Review** button in a dialog, start a review agent that needs some Claude Code permissions:
+A group can also review automatically: the agent reviews the pull request in the background and keeps the Reviewonator page ready for you, without opening the browser unless you asked for that. That review agent starts Reviewonator with `--watched`, so the watcher follows only its session; a review you start yourself opens the browser as always, and the watcher never cancels it. Automatic reviews, and the **Review** button in a dialog, start a review agent that needs some Claude Code permissions:
 
 - `gh` reads such as `Bash(gh pr view:*)`, `Bash(gh pr diff:*)`, and `Bash(gh api:*)`;
 - the `reviewonator` commands of a review, such as `Bash(reviewonator wait:*)`;

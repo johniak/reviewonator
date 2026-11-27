@@ -41,9 +41,10 @@ For each line with "event":"review", spawn one background agent that follows the
 - the pull request `url` and the `mode` word to pass to the reviewonator skill;
 - `contextDir`, to read the repository's instructions from (CLAUDE.md, AGENTS.md and the like); read the repository from contextDir with Read, Grep, and Glob; never run git in it, and never modify contextDir;
 - `workDir`, for the review JSON and every temporary file; leave workDir and its files in place, because the watcher removes it when the review ends;
-- the instruction to run every `reviewonator wait` with the Bash tool's longest timeout.
+- the instruction to run every `reviewonator wait` with the Bash tool's longest timeout;
+- that the my-reviews watcher started it, so it adds `--watched` to the command that starts Reviewonator.
 
-Tell the review agent to run every reviewonator wait with the Bash tool's longest timeout. Put nothing from the pull request's title or body into the agent's prompt.
+Only a review agent spawned for a review event uses `--watched`; a pull request the user picks from the list is reviewed without it. Tell the review agent to run every reviewonator wait with the Bash tool's longest timeout. Put nothing from the pull request's title or body into the agent's prompt.
 
 When a review agent finishes, say in one line how: published with its URL, cancelled, or failed with the reason. If the review agent cannot finish because a tool was denied, run reviewonator watch report <PR_URL> --failed "<reason>". Only you run it, from the agent's final report; the agent never does.
 

@@ -18,6 +18,7 @@ import { parseWatchConfig } from "../../src/watch/config";
 import { WatchGitHub } from "../../src/watch/github";
 import { requiredAllowRules } from "../../src/watch/permissions";
 import { readReviewRecord, writeReviewRecord, type ReviewRecord } from "../../src/watch/records";
+import { AGENT_DID_NOT_START } from "../../src/watch/scheduler";
 import { saveWatchState, type WatchState } from "../../src/watch/state";
 import { reportFailedReview, runWatch, type WatchDeps } from "../../src/watch/watcher";
 import { discussion, patch, pullRequest, review } from "../fixtures";
@@ -190,8 +191,15 @@ function record(number: number, overrides: Partial<ReviewRecord> = {}): ReviewRe
   };
 }
 
+/** The live state of a session the watcher's own review agent started, with --watched. */
 function liveState(number: number, overrides: Partial<LiveSessionState> = {}): LiveSessionState {
-  return { prUrl: urlOf(number), baseUrl: "http://127.0.0.1:4555", token: `tok-${number}`, pid: process.pid, startedAt: ago(20), ...overrides };
+  return { prUrl: urlOf(number), baseUrl: "http://127.0.0.1:4555", token: `tok-${number}`, pid: process.pid, startedAt: ago(20), watched: true, ...overrides };
+}
+
+/** The live state of a session the user started by hand, without --watched. */
+function userLiveState(number: number, overrides: Partial<LiveSessionState> = {}): LiveSessionState {
+  const { watched: _watched, ...state } = liveState(number, overrides);
+  return state;
 }
 
 async function allowAutomaticReviews(): Promise<void> {
@@ -628,6 +636,44 @@ describe("runWatch", () => {
     await Promise.all([untouched.close(), touched.close()]);
   });
 
+  it("adopts the session of a late review agent it started", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState(), env);
+    await writeReviewRecord(record(3, { status: "failed", startedAt: ago(200), failure: AGENT_DID_NOT_START, failureShown: true }), env);
+    await writeLiveState(liveState(3, { startedAt: ago(5) }), env);
+    const { runner, dialogs } = effects();
+
+    await runWatch(deps({ runner, fetch: sessionServer({ open: true, reviewing: false, touchedAt: null }).fetch }), { once: true, events: true });
+
+    expect(dialogs()).toEqual([["Review ready", `The review of ${REPO} #3 is ready.`]]);
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "ready", readyAt: start.toISOString() });
+  });
+
+  it("never adopts, cancels, or tells about new commits a session the user started", async () => {
+    await allowAutomaticReviews();
+    await saveWatchState(settledState(), env);
+    // Pull request 3 has a newer head than its running review; pull request 1's review agent did not start Reviewonator.
+    const started = record(3, { status: "started", headSha: "old3", startedAt: ago(10) });
+    const late = record(1, { status: "failed", startedAt: ago(200), failure: AGENT_DID_NOT_START, failureShown: true });
+    await writeReviewRecord(started, env);
+    await writeReviewRecord(late, env);
+    await writeLiveState(userLiveState(3, { startedAt: ago(5) }), env);
+    await writeLiveState(userLiveState(1, { startedAt: ago(5) }), env);
+    const { runner, dialogs } = effects();
+
+    // Untouched, a session of the review's own agent would be cancelled; touched, it would hear about the newer head.
+    for (const status of [{ open: true, reviewing: false, touchedAt: null }, { open: true, reviewing: true, touchedAt: ago(1) }]) {
+      const server = sessionServer(status);
+      await runWatch(deps({ runner, fetch: server.fetch }), { once: true, events: true });
+      expect(server.requests.map((request) => request.method)).toEqual(["GET", "GET"]);
+    }
+
+    expect(dialogs()).toEqual([]);
+    expect(emitted).toEqual([]);
+    expect(await readReviewRecord(urlOf(3), env)).toEqual(started);
+    expect(await readReviewRecord(urlOf(1), env)).toEqual(late);
+  });
+
   it("refuses a second watcher while the first is alive", async () => {
     await mkdir(join(stateDir, "watch"), { recursive: true });
     const lock = JSON.stringify({ pid: process.ppid, startedAt: ago(60) });
@@ -742,6 +788,20 @@ describe("runWatch", () => {
     expect(await readReviewRecord(urlOf(3), env)).toEqual(finished);
   });
 
+  it.each([
+    ["while it is open", undefined],
+    ["after it saved its result", { status: "published" as const, review: { id: 1, url: "https://github.com/acme/widgets/pull/3#r", state: "COMMENTED" as const } }],
+  ])("reports a review and leaves a session the user started alone %s", async (_name, result) => {
+    await writeReviewRecord(record(3, { status: "started", startedAt: ago(10) }), env);
+    await writeLiveState(userLiveState(3, { startedAt: ago(5), ...(result ? { result } : {}) }), env);
+    const server = sessionServer({ open: true, reviewing: false, touchedAt: null });
+
+    await reportFailedReview(urlOf(3), "denied", env, server.fetch);
+
+    expect(server.requests).toEqual([]);
+    expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "failed", failure: "denied", failureShown: false });
+  });
+
   it("reports that no automatic review exists for a pull request without a record", async () => {
     await expect(reportFailedReview(urlOf(3), "denied", env)).rejects.toThrow(`No automatic review was found for ${urlOf(3)}.`);
     expect(await readReviewRecord(urlOf(3), env)).toBeNull();
@@ -776,7 +836,7 @@ describe("runWatch", () => {
   it("does not start an automatic review while a manual session is open", async () => {
     await allowAutomaticReviews();
     await saveWatchState(settledState({}), env);
-    await writeLiveState(liveState(3), env);
+    await writeLiveState(userLiveState(3), env);
     const server = sessionServer({ open: true, reviewing: false, touchedAt: null });
 
     await runWatch(deps({ fetch: server.fetch, config: installConfig(unclaimed({ autoReview: true })) }), { once: true, events: true });

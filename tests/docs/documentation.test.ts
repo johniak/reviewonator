@@ -181,6 +181,9 @@ describe("project documentation", () => {
     expect(readme).toContain("## My reviews");
     expect(readme).toContain("`reviewonator watch setup`");
     expect(readme).toContain("`/my-reviews watch` keeps watching.");
+    expect(readme).toContain(
+      "That review agent starts Reviewonator with `--watched`, so the watcher follows only its session; a review you start yourself opens the browser as always, and the watcher never cancels it.",
+    );
     expect(readme).toContain("`reviewonator setup` offers the same wizard at its end on a first install and with `--reconfigure`; the setup that `reviewonator update` runs never asks.");
     expect(readme).not.toContain("until one repository is watched");
     expect(readme).toContain("adds the allow rules to your Claude Code settings only after an explicit yes");

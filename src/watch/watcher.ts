@@ -84,8 +84,8 @@ export async function reportFailedReview(prUrl: string, reason: string, env: Nod
   const finished = new Error(`The review of ${prUrl} already finished.`);
   if (record.status === "finished" || record.status === "cancelled") throw finished;
   const live = await readLiveState(prUrl, env).catch(() => null);
-  // A session that started before this review is the user's own, never the agent's.
-  const own = live && !(record.startedAt !== undefined && Date.parse(live.startedAt) < Date.parse(record.startedAt));
+  // Only a session the agent started with --watched is the review's own; one from before this review is an earlier one's.
+  const own = live?.watched === true && !(record.startedAt !== undefined && Date.parse(live.startedAt) < Date.parse(record.startedAt));
   if (own && live.result) throw finished;
   if (own) {
     await fetchSession(new URL("/api/cancel", live.baseUrl), {
@@ -202,7 +202,7 @@ class Watcher {
       config: { ...this.watch, maxConcurrentReviews: this.watch.maxConcurrentReviews - heldRunning },
       state,
       records: records.filter((record) => !held.has(record.prUrl)),
-      sessions: [...sessions.statuses, ...[...held].map((prUrl) => ({ prUrl, reachable: true, open: true, reviewing: true, touchedAt: null }))],
+      sessions: [...sessions.statuses, ...[...held].map((prUrl) => ({ prUrl, reachable: true, open: true, reviewing: true, touchedAt: null, watched: false }))],
       dialogOpen: this.dialog !== null,
       reviewsAllowed: this.reviewsAllowed,
       defaultMode: this.defaultMode(),
@@ -250,13 +250,14 @@ class Watcher {
   }
 
   private async readSession(prUrl: string, record: ReviewRecord | undefined): Promise<SessionReading> {
-    const gone: SessionStatus = { prUrl, reachable: false, open: false, reviewing: false, touchedAt: null };
+    const gone: SessionStatus = { prUrl, reachable: false, open: false, reviewing: false, touchedAt: null, watched: false };
     const live = await readLiveState(prUrl, this.deps.env).catch(() => null);
     if (!live) return { status: gone };
+    const watched = live.watched === true;
     if (live.result) {
       // A result saved before this review started belongs to an earlier session.
       const earlier = record?.startedAt !== undefined && Date.parse(live.startedAt) < Date.parse(record.startedAt);
-      return earlier ? { status: gone } : { status: { ...gone, reachable: true } };
+      return earlier ? { status: gone } : { status: { ...gone, reachable: true, watched } };
     }
     try {
       const response = await this.deps.fetch(new URL("/api/agent/status", live.baseUrl), {
@@ -264,7 +265,7 @@ class Watcher {
         signal: AbortSignal.timeout(SESSION_TIMEOUT_MS),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return { status: { prUrl, reachable: true, ...agentStatusSchema.parse(await response.json()) }, live };
+      return { status: { prUrl, reachable: true, watched, ...agentStatusSchema.parse(await response.json()) }, live };
     } catch {
       return isRunning(live.pid, live.startedAt, this.deps.bootTime) ? { held: true } : { status: gone };
     }
