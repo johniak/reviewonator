@@ -7,7 +7,7 @@ import type { CommandRunner } from "../platform/command";
 import { liveStateDirectory, liveStateKey, readLiveState, type LiveSessionState } from "../server/live-state";
 import { prepareContextDirectory } from "./clone";
 import { repositoryWatch, type GroupSettings, type WatchConfig } from "./config";
-import { showFailedDialog, showGroupDialog, showReadyDialog, type DialogChoice } from "./dialog";
+import { DialogUnavailableError, showFailedDialog, showGroupDialog, showReadyDialog, type DialogChoice } from "./dialog";
 import { GitHubUnavailableError, type WatchGitHub } from "./github";
 import { buildInbox, type Inbox, type InboxItem } from "./inbox";
 import { isRunning, releaseWatchLock, takeWatchLock } from "./lock";
@@ -37,7 +37,8 @@ export type WatchDeps = {
   emit: (line: string) => void;
   log: (line: string) => void;
   fetch: typeof fetch;
-  config: InstallConfig;
+  /** Null before reviewonator setup. */
+  config: InstallConfig | null;
   /** When the machine booted, in milliseconds since the epoch: a process recorded before it has ended. */
   bootTime: number;
 };
@@ -50,13 +51,13 @@ export type WatchDeps = {
 export type WatchOptions = { once?: boolean; signal?: AbortSignal; events?: boolean; newSession?: boolean };
 
 export async function runWatch(deps: WatchDeps, options: WatchOptions = {}): Promise<void> {
-  if (deps.platform !== "darwin" || !deps.config.targets.includes("claude")) throw new Error(WATCH_NEEDS_MACOS);
-  const watch = deps.config.watch;
+  if (deps.platform !== "darwin" || (deps.config && !deps.config.targets.includes("claude"))) throw new Error(WATCH_NEEDS_MACOS);
+  const watch = deps.config?.watch;
   if (!watch || Object.keys(watch.repositories).length === 0) throw new Error("No repository to watch. Run reviewonator watch setup.");
   await takeWatchLock(deps.env, deps.now(), deps.bootTime);
   try {
     if (options.events && options.newSession) {
-      const { notices: _heard, ...state } = await loadWatchState(deps.env);
+      const { notices: _heard, dialogProblem: _problem, ...state } = await loadWatchState(deps.env);
       await saveWatchState(state, deps.env);
     }
     const watcher = new Watcher(deps, watch, options.events === true, options.signal);
@@ -211,7 +212,12 @@ class Watcher {
     const unreadableNotices = [...unreadable]
       .filter(([repo]) => failedChecks[repo]! >= UNREADABLE_NOTICE_CHECKS)
       .map(([repo, reason]) => `Reviewonator cannot read ${repo}: ${reason}`);
-    this.report([...this.standing, ...(viewer.teamsUnavailable ? [TEAMS_UNAVAILABLE] : []), ...unreadableNotices], planned.state);
+    this.report([
+      ...this.standing,
+      ...(viewer.teamsUnavailable ? [TEAMS_UNAVAILABLE] : []),
+      ...unreadableNotices,
+      ...(planned.state.dialogProblem ? [planned.state.dialogProblem] : []),
+    ], planned.state);
     for (const action of planned.actions) await this.perform(action, inboxes, sessions.live);
     await saveWatchState(planned.state, env);
   }
@@ -287,7 +293,9 @@ class Watcher {
         await writeReviewRecord(action.record, env);
         const { number, prUrl, openBrowser } = action.record;
         // A page that opened by itself needs no dialog.
-        if (!openBrowser) this.showDialog(showReadyDialog(runner, number), (answer) => (answer === "open" ? this.openReviewPage(prUrl) : undefined));
+        if (!openBrowser) {
+          this.showDialog(showReadyDialog(runner, action.record.repo, number), (answer) => (answer === "open" ? this.openReviewPage(prUrl) : undefined));
+        }
         return;
       }
       case "markFailed":
@@ -339,10 +347,28 @@ class Watcher {
   private showDialog<T>(shown: Promise<T>, then: (answer: T) => Promise<void> | void): void {
     this.dialog = shown
       .then((answer) => this.inTurn(async () => then(answer)))
+      .catch((error) => (error instanceof DialogUnavailableError
+        ? this.inTurn(() => this.reportDialogProblem(error.message))
+        : this.deps.log(`The dialog failed: ${oneLine(messageOf(error))}`)))
       .catch((error) => this.deps.log(`The dialog failed: ${oneLine(messageOf(error))}`))
       .finally(() => {
         this.dialog = null;
       });
+  }
+
+  /** Said once, like the other notices: the state remembers it, so every later check reports it as already said. */
+  private async reportDialogProblem(reason: string): Promise<void> {
+    const { env } = this.deps;
+    const text = `Reviewonator cannot show dialogs: ${reason}. Allow it in System Settings → Privacy & Security → Automation.`;
+    const state = await loadWatchState(env);
+    const reported = this.events ? state.notices ?? [] : this.reported;
+    if (!reported.includes(text)) {
+      this.say(text);
+      if (this.events) state.notices = [...reported, text];
+      else this.reported = [...reported, text];
+    }
+    state.dialogProblem = text;
+    await saveWatchState(state, env);
   }
 
   private async followChoice(choice: DialogChoice, repo: string, settings: GroupSettings): Promise<void> {
@@ -354,6 +380,11 @@ class Watcher {
 
   /** A review chosen in a dialog skips the debounce and waits in the queue like any automatic review. */
   private async queueChosen(item: InboxItem, repo: string, settings: GroupSettings): Promise<void> {
+    if (!this.events) {
+      // Without --events no skill reads the review event, so nothing would run the review.
+      this.say(`Reviews start only while /my-reviews watch runs. Review #${item.number} with /rr ${item.url} instead.`);
+      return;
+    }
     if (!this.reviewsAllowed) {
       this.say(`Automatic reviews are off, so #${item.number} was not queued. Review it with /rr ${item.url}.`);
       return;
@@ -421,7 +452,7 @@ class Watcher {
   }
 
   private defaultMode(): "full" | "early" {
-    return this.deps.config.mode ?? "full";
+    return this.deps.config?.mode ?? "full";
   }
 
   private inTurn<T>(task: () => Promise<T>): Promise<T> {

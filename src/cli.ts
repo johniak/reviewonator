@@ -21,7 +21,7 @@ import { readConfig } from "./install/config";
 import { buildInbox, renderInbox } from "./watch/inbox";
 import { WatchGitHub } from "./watch/github";
 import { bootTime, releaseWatchLock } from "./watch/lock";
-import { reportFailedReview, runWatch, WATCH_NEEDS_MACOS } from "./watch/watcher";
+import { reportFailedReview, runWatch } from "./watch/watcher";
 import { runWatchSetup } from "./watch/wizard";
 import type { WatchConfig } from "./watch/config";
 import { GhReleaseSource } from "./update/releases";
@@ -345,7 +345,6 @@ async function watchSetup(repo: string | undefined): Promise<void> {
 async function watch(events: boolean, newSession: boolean): Promise<void> {
   const config = await readConfig(process.env);
   const platform = currentPlatform();
-  if (!config) throw new Error(WATCH_NEEDS_MACOS);
   const runner = new BunCommandRunner();
   const stop = new AbortController();
   // A watcher that stops removes its lock, so the next one starts without asking whether this one still runs.

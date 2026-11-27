@@ -27,14 +27,25 @@ end run
 /** A little longer than `giving up after 120`; it also bounds the list picker, which has no timeout of its own. */
 export const DIALOG_TIMEOUT_MS = 130_000;
 
-/** Runs one osascript program; a failure, a kill, or an abort is `undefined`. */
+/** osascript could not show a dialog, for example because macOS does not allow it to control System Events. */
+export class DialogUnavailableError extends Error {}
+
+/**
+ * Runs one osascript program. A Cancel button (error -128), a kill, or an abort is `undefined`, the same as Later; any
+ * other error is a `DialogUnavailableError` with the first line of what osascript said.
+ */
 async function osascript(runner: CommandRunner, script: string, args: string[]): Promise<CommandResult | undefined> {
+  let result: CommandResult;
   try {
-    const result = await runner.run("osascript", ["-", ...args], script, { signal: AbortSignal.timeout(DIALOG_TIMEOUT_MS) });
-    return result.exitCode === 0 ? result : undefined;
+    result = await runner.run("osascript", ["-", ...args], script, { signal: AbortSignal.timeout(DIALOG_TIMEOUT_MS) });
   } catch {
     return undefined;
   }
+  if (result.exitCode === 0) return result;
+  const reason = result.stderr.trim().split("\n")[0]!.trim();
+  // The timeout kills osascript, which then exits without a word.
+  if (!reason || /\(-128\)$/.test(reason)) return undefined;
+  throw new DialogUnavailableError(reason);
 }
 
 async function ask(runner: CommandRunner, script: string, args: string[]): Promise<string> {
@@ -67,8 +78,8 @@ function choiceFor(button: string, item: InboxItem): DialogChoice {
   return { action: "later" };
 }
 
-export async function showReadyDialog(runner: CommandRunner, number: number): Promise<"open" | "later"> {
-  const button = await ask(runner, buttonScript(["Later", "Open"], "Open"), ["Review ready", `The review of #${number} is ready.`]);
+export async function showReadyDialog(runner: CommandRunner, repo: string, number: number): Promise<"open" | "later"> {
+  const button = await ask(runner, buttonScript(["Later", "Open"], "Open"), ["Review ready", `The review of ${repo} #${number} is ready.`]);
   return button === "Open" ? "open" : "later";
 }
 

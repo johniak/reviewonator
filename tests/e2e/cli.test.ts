@@ -219,6 +219,14 @@ describe("Reviewonator CLI end-to-end", () => {
       expect(failure?.stdout).toBe(`${JSON.stringify({ event: "stopped", text: "reviewonator watch needs macOS and Claude Code." })}\n`);
     });
 
+    it("asks for a watch setup on macOS when Reviewonator is not set up", async () => {
+      const env = await watchEnv({ REVIEWONATOR_TEST_PLATFORM: "darwin" });
+      const failure = await run("bun", ["src/cli.ts", "watch", "--events"], { cwd: process.cwd(), env })
+        .then(() => null, (error: { code: number; stderr: string }) => error);
+      expect(failure?.code).toBe(1);
+      expect(failure?.stderr).toBe("No repository to watch. Run reviewonator watch setup.\n");
+    });
+
     it("prints event lines while it watches and releases its lock when stopped", async () => {
       const env = await watchEnv({ REVIEWONATOR_TEST_PLATFORM: "darwin" });
       const directory = env.REVIEWONATOR_STATE_DIR!;

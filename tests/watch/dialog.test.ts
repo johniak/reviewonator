@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { CommandResult, CommandRunner } from "../../src/platform/command";
 import type { InboxItem } from "../../src/watch/inbox";
-import { showFailedDialog, showGroupDialog, showReadyDialog } from "../../src/watch/dialog";
+import { DialogUnavailableError, showFailedDialog, showGroupDialog, showReadyDialog } from "../../src/watch/dialog";
 
 type Call = { command: string; args: string[]; input?: string; signal?: AbortSignal };
 
@@ -55,9 +55,22 @@ describe("showGroupDialog", () => {
     expect(runner.calls[0].input).toContain('{"Later", "Review", "Open"}');
   });
 
-  it("returns later on a give-up or a failure", async () => {
+  it("returns later on a give-up, a Cancel button, or a killed osascript", async () => {
     expect(await showGroupDialog(fakeRunner([{ stdout: "button returned:, gave up:true\n" }]), "G", [item(1, "t")])).toEqual({ action: "later" });
-    expect(await showGroupDialog(fakeRunner([{ exitCode: 1, stderr: "boom" }]), "G", [item(1, "t")])).toEqual({ action: "later" });
+    // A button named Cancel raises error -128 instead of returning.
+    const cancelled = { exitCode: 1, stderr: "123:456: execution error: User canceled. (-128)\n" };
+    expect(await showGroupDialog(fakeRunner([cancelled]), "G", [item(1, "t")])).toEqual({ action: "later" });
+    // The timeout kills osascript, which then exits without a message.
+    expect(await showGroupDialog(fakeRunner([{ exitCode: 143 }]), "G", [item(1, "t")])).toEqual({ action: "later" });
+  });
+
+  it("says why osascript could not show a dialog, such as a missing automation permission", async () => {
+    const denied = { exitCode: 1, stderr: "52:281: execution error: Not authorized to send Apple events to System Events. (-1743)\nsecond line\n" };
+    const failure = showGroupDialog(fakeRunner([denied]), "G", [item(1, "t")]);
+    await expect(failure).rejects.toBeInstanceOf(DialogUnavailableError);
+    await expect(failure).rejects.toThrow(/^52:281: execution error: Not authorized to send Apple events to System Events\. \(-1743\)$/);
+    await expect(showReadyDialog(fakeRunner([denied]), "o/r", 5)).rejects.toBeInstanceOf(DialogUnavailableError);
+    await expect(showGroupDialog(fakeRunner([clicked("Choose…"), denied]), "G", [item(1, "a"), item(2, "b")])).rejects.toBeInstanceOf(DialogUnavailableError);
   });
 
   it("chooses from a list, then asks what to do with the pick", async () => {
@@ -94,18 +107,19 @@ describe("timeouts", () => {
     const items = [item(1, "a"), item(2, "b")];
     expect(await showGroupDialog(fakeRunner([clicked("Choose…"), "abort"]), "G", items)).toEqual({ action: "later" });
     expect(await showGroupDialog(fakeRunner(["abort"]), "G", [item(1, "a")])).toEqual({ action: "later" });
-    expect(await showReadyDialog(fakeRunner(["abort"]), 3)).toBe("later");
+    expect(await showReadyDialog(fakeRunner(["abort"]), "o/r", 3)).toBe("later");
   });
 });
 
 describe("showReadyDialog", () => {
-  it("shows the ready text and maps the buttons", async () => {
+  it("names the repository and the pull request, and maps the buttons", async () => {
     const runner = fakeRunner([clicked("Open")]);
-    expect(await showReadyDialog(runner, 5)).toBe("open");
-    expect(runner.calls[0].args).toEqual(["-", "Review ready", "The review of #5 is ready."]);
+    expect(await showReadyDialog(runner, "o/r", 5)).toBe("open");
+    expect(runner.calls[0].args).toEqual(["-", "Review ready", "The review of o/r #5 is ready."]);
     expect(runner.calls[0].input).toContain('{"Later", "Open"}');
-    expect(await showReadyDialog(fakeRunner([clicked("Later")]), 5)).toBe("later");
-    expect(await showReadyDialog(fakeRunner([{ exitCode: 1 }]), 5)).toBe("later");
+    expect(runner.calls[0].input).not.toContain("o/r");
+    expect(await showReadyDialog(fakeRunner([clicked("Later")]), "o/r", 5)).toBe("later");
+    expect(await showReadyDialog(fakeRunner([{ exitCode: 143 }]), "o/r", 5)).toBe("later");
   });
 });
 

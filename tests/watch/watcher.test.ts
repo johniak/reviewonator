@@ -754,9 +754,11 @@ describe("runWatch", () => {
     expect(existsSync(lockPath())).toBe(false);
   });
 
-  it("asks for a watch setup when no repository is watched", async () => {
+  it("asks for a watch setup when no repository is watched, or Reviewonator is not set up at all", async () => {
     await expect(runWatch(deps({ config: installConfig({ repositories: {} }) }), { once: true }))
       .rejects.toThrow("No repository to watch. Run reviewonator watch setup.");
+    await expect(runWatch(deps({ config: null }), { once: true })).rejects.toThrow("No repository to watch. Run reviewonator watch setup.");
+    await expect(runWatch(deps({ config: null, platform: "linux" }), { once: true })).rejects.toThrow("reviewonator watch needs macOS and Claude Code.");
   });
 
   it("starts no automatic reviews without --events", async () => {
@@ -879,7 +881,7 @@ describe("runWatch", () => {
 
     await runWatch(deps({ runner, fetch: sessionServer({ open: true, reviewing: false, touchedAt: null }).fetch }), { once: true, events: true });
 
-    expect(dialogs()).toEqual([["Review ready", "The review of #3 is ready."]]);
+    expect(dialogs()).toEqual([["Review ready", `The review of ${REPO} #3 is ready.`]]);
     expect(calls.filter((call) => call.command === "open").map((call) => call.args)).toEqual([["http://127.0.0.1:4555/#tok-3"]]);
     expect(await readReviewRecord(urlOf(3), env)).toMatchObject({ status: "ready", readyAt: start.toISOString() });
   });
@@ -961,13 +963,51 @@ describe("runWatch", () => {
     expect(await readReviewRecord(urlOf(3), env)).toEqual(running);
   });
 
-  it("does not queue a review chosen in a dialog while automatic reviews are off", async () => {
+  it("does not queue a review chosen in a dialog when nobody would run it", async () => {
     const { runner } = effects([button("Review")]);
 
     await runWatch(deps({ runner }), { once: true });
 
     expect(await readReviewRecord(urlOf(3), env)).toBeNull();
-    expect(logged).toEqual([`Automatic reviews are off, so #3 was not queued. Review it with /rr ${urlOf(3)}.`]);
+    expect(logged).toEqual([`Reviews start only while /my-reviews watch runs. Review #3 with /rr ${urlOf(3)} instead.`]);
+  });
+
+  it("does not queue a review chosen in a dialog while automatic reviews are off for missing permissions", async () => {
+    const { runner } = effects([button("Review")]);
+
+    await runWatch(deps({ runner }), { once: true, events: true });
+
+    expect(await readReviewRecord(urlOf(3), env)).toBeNull();
+    expect(emitted.at(-1)).toBe(JSON.stringify({
+      event: "notice",
+      text: `Automatic reviews are off, so #3 was not queued. Review it with /rr ${urlOf(3)}.`,
+    }));
+  });
+
+  it("says once that macOS does not let it show dialogs", async () => {
+    await allowAutomaticReviews();
+    const denied = "52:281: execution error: Not authorized to send Apple events to System Events. (-1743)";
+    const calls: string[] = [];
+    const runner: CommandRunner = {
+      async run(command) {
+        calls.push(command);
+        return command === "osascript" ? { stdout: "", stderr: `${denied}\n`, exitCode: 1 } : { stdout: "", stderr: "", exitCode: 0 };
+      },
+    };
+    const notice = JSON.stringify({
+      event: "notice",
+      text: `Reviewonator cannot show dialogs: ${denied}. Allow it in System Settings → Privacy & Security → Automation.`,
+    });
+
+    // The first check shows the first group's dialog and the second the other group's; the Monitor restarts the watcher between them.
+    await runWatch(deps({ runner }), { once: true, events: true });
+    expect(emitted).toEqual([notice]);
+    clock = new Date(start.getTime() + 5 * 60_000);
+    await runWatch(deps({ runner }), { once: true, events: true });
+
+    expect(calls.filter((command) => command === "osascript")).toHaveLength(2);
+    expect(emitted).toEqual([notice]);
+    expect(logged).toEqual([]);
   });
 
   it("shows no other dialog while one is open", async () => {

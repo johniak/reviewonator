@@ -19,6 +19,8 @@ export type WatchState = {
   awakeSince?: string;
   /** The notices the watcher last reported, so a restarted watcher does not report them again. */
   notices?: string[];
+  /** Why osascript could not show the last dialog; reported with the notices until a new session forgets it. */
+  dialogProblem?: string;
   /** Repository → how many checks in a row could not read it. */
   failedChecks?: Record<string, number>;
   repos: Record<string, RepositoryWatchState>;
@@ -30,6 +32,7 @@ const watchStateSchema: z.ZodType<WatchState> = z.object({
   lastCheckAt: z.string().optional(),
   awakeSince: z.string().optional(),
   notices: z.array(z.string()).optional(),
+  dialogProblem: z.string().optional(),
   failedChecks: z.record(z.string(), z.number().int().nonnegative()).optional(),
   repos: z.record(z.string(), z.object({
     firstSeen: z.record(z.string(), z.object({ headSha: z.string(), at: z.string() })),
