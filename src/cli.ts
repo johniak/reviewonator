@@ -364,7 +364,7 @@ async function watch(events: boolean): Promise<void> {
     env: process.env,
     platform,
     now: () => new Date(),
-    sleep: (ms) => delay(ms, undefined, { signal: stop.signal }).catch(() => undefined),
+    sleep: (ms, wake) => delay(ms, undefined, { signal: AbortSignal.any([stop.signal, wake]) }).catch(() => undefined),
     emit: (line) => process.stdout.write(`${line}\n`),
     log: (line) => process.stderr.write(`${line}\n`),
     fetch,

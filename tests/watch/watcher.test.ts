@@ -800,6 +800,27 @@ describe("runWatch", () => {
     expect(await readReviewRecord(urlOf(3), env)).toEqual(record(3, { openBrowser: true, mode: "early", queuedAt: start.toISOString() }));
   });
 
+  it("checks again right away when a review is chosen in a dialog", async () => {
+    await allowAutomaticReviews();
+    const { runner } = effects([button("Review")]);
+    const controller = new AbortController();
+    const sleeps: number[] = [];
+    // The fake clock never moves: only the wake ends the first sleep, and a test that waits a second has failed.
+    const sleep = (ms: number, wake?: AbortSignal) => new Promise<void>((resolveSleep) => {
+      sleeps.push(ms);
+      const stop = () => { controller.abort(); resolveSleep(); };
+      if (sleeps.length > 1) return stop();
+      const timeout = setTimeout(stop, 1_000);
+      wake?.addEventListener("abort", () => { clearTimeout(timeout); resolveSleep(); }, { once: true });
+    });
+
+    await runWatch(deps({ runner, sleep }), { signal: controller.signal, events: true });
+
+    expect(emitted.map((line) => JSON.parse(line) as { event: string; url: string })).toMatchObject([{ event: "review", url: urlOf(3) }]);
+    expect(sleeps).toEqual([5 * 60_000, 5 * 60_000]);
+    expect(clock).toBe(start);
+  });
+
   it("does not queue a review chosen in a dialog over one that is still running", async () => {
     await allowAutomaticReviews();
     const running = record(3, { status: "started", startedAt: ago(10) });

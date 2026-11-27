@@ -32,7 +32,8 @@ export type WatchDeps = {
   env: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
   now: () => Date;
-  sleep: (ms: number) => Promise<void>;
+  /** Waits between checks; resolves early when `wake` aborts, as it does when a review was chosen in a dialog. */
+  sleep: (ms: number, wake: AbortSignal) => Promise<void>;
   emit: (line: string) => void;
   log: (line: string) => void;
   fetch: typeof fetch;
@@ -58,7 +59,8 @@ export async function runWatch(deps: WatchDeps, options: WatchOptions = {}): Pro
     while (!options.signal?.aborted) {
       await watcher.check();
       if (options.once) break;
-      await deps.sleep(watch.pollMinutes * MINUTE);
+      await deps.sleep(watch.pollMinutes * MINUTE, watcher.wake);
+      watcher.rearmWake();
     }
     if (options.once) await watcher.settled();
   } finally {
@@ -87,6 +89,8 @@ class Watcher {
   private dialog: Promise<void> | null = null;
   /** Checks and dialog answers take turns, so an answer never interleaves with a check's writes. */
   private turn: Promise<unknown> = Promise.resolve();
+  /** Aborted when the next check should not wait for the poll; it stays aborted until the sleep it ends is over. */
+  private waker = new AbortController();
 
   constructor(
     private readonly deps: WatchDeps,
@@ -114,6 +118,15 @@ class Watcher {
 
   check(): Promise<void> {
     return this.inTurn(() => this.checkNow());
+  }
+
+  get wake(): AbortSignal {
+    return this.waker.signal;
+  }
+
+  /** A wake that came during a check ends the sleep after it, so it is kept until a sleep has seen it. */
+  rearmWake(): void {
+    if (this.waker.signal.aborted) this.waker = new AbortController();
   }
 
   async settled(): Promise<void> {
@@ -337,6 +350,8 @@ class Watcher {
       mode: settings.mode ?? this.defaultMode(),
       queuedAt: this.deps.now().toISOString(),
     }, env);
+    // The user is waiting for this review, so the next check starts it without waiting for the poll.
+    this.waker.abort();
   }
 
   private async openReviewPage(prUrl: string): Promise<void> {
