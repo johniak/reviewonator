@@ -118,12 +118,12 @@ describe("buildInbox", () => {
   });
 
   it("hides a resurfaced pull request the viewer is done with", async () => {
-    // Equal timestamps make the baseline the first review (old) while the latest review covers the head.
+    // The head went back to a commit the viewer reviewed before, so the latest review, of another commit, is the baseline.
     const reviewed = pull({
       headSha: "head",
       ownReviews: [
-        { state: "COMMENTED", commitSha: "old", submittedAt: "2026-11-01T10:00:00Z" },
         { state: "APPROVED", commitSha: "head", submittedAt: "2026-11-01T10:00:00Z" },
+        { state: "COMMENTED", commitSha: "old", submittedAt: "2026-11-02T10:00:00Z" },
       ],
     });
     const visible = pull({ number: 10, url: "https://github.com/acme/widgets/pull/10", headSha: "head" });

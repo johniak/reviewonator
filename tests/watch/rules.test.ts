@@ -105,9 +105,36 @@ describe("isDone", () => {
     expect(isDone(pr({ ownReviews: [review("APPROVED", "old", "2026-01-01T00:00:00Z"), review("DISMISSED", head, "2026-01-02T00:00:00Z")] }), "approved")).toBe(false);
   });
 
-  it("uses the latest finished review even when an earlier one covered the head", () => {
+  it("counts any finished review of the current head for reviewed, even when a later one covers another commit", () => {
+    // The head went back to a commit the viewer had already reviewed.
     const reviews = [review("APPROVED", head, "2026-01-01T00:00:00Z"), review("CHANGES_REQUESTED", "old", "2026-01-02T00:00:00Z")];
-    expect(isDone(pr({ ownReviews: reviews }), "reviewed")).toBe(false);
+    expect(isDone(pr({ ownReviews: reviews }), "reviewed")).toBe(true);
+  });
+
+  it("stays done for approved when a comment follows the approval of the same head", () => {
+    // A reply to a review comment is a COMMENTED review, which neither approves nor withdraws an approval.
+    const reviews = [review("APPROVED", head, "2026-01-01T00:00:00Z"), review("COMMENTED", head, "2026-01-02T00:00:00Z")];
+    expect(isDone(pr({ ownReviews: reviews }), "approved")).toBe(true);
+  });
+
+  it("lets the latest approval or change request of the head decide for approved", () => {
+    const approved = review("APPROVED", head, "2026-01-01T00:00:00Z");
+    const changes = review("CHANGES_REQUESTED", head, "2026-01-02T00:00:00Z");
+    expect(isDone(pr({ ownReviews: [approved, changes] }), "approved")).toBe(false);
+    expect(isDone(pr({ ownReviews: [{ ...changes, submittedAt: "2025-12-31T00:00:00Z" }, approved] }), "approved")).toBe(true);
+    // An approval of an earlier head does not cover new commits.
+    expect(isDone(pr({ ownReviews: [review("APPROVED", "old", "2026-01-03T00:00:00Z"), review("COMMENTED", head, "2026-01-04T00:00:00Z")] }), "approved")).toBe(false);
+  });
+
+  it("lets the later entry win between reviews submitted at the same time", () => {
+    const at = "2026-01-01T00:00:00Z";
+    expect(isDone(pr({ ownReviews: [review("CHANGES_REQUESTED", head, at), review("APPROVED", head, at)] }), "approved")).toBe(true);
+    expect(isDone(pr({ ownReviews: [review("APPROVED", head, at), review("CHANGES_REQUESTED", head, at)] }), "approved")).toBe(false);
+  });
+
+  it("treats a review without a submission time as the oldest", () => {
+    const reviews = [review("CHANGES_REQUESTED", head, ""), review("APPROVED", head, "2026-01-01T00:00:00Z")];
+    expect(isDone(pr({ ownReviews: reviews }), "approved")).toBe(true);
   });
 });
 

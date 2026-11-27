@@ -1,4 +1,4 @@
-import type { OwnReview } from "./pull-request";
+import { FINISHED_REVIEWS, latestReview, type OwnReview } from "./pull-request";
 
 /** The viewer's inline comment on a pull request. `outdated` means GitHub no longer anchors it to a line. */
 export type InlineComment = { path: string; outdated: boolean };
@@ -13,8 +13,7 @@ const FILE_CHANGED: ResurfaceReason = "a file you commented on changed";
  * active one exists, because a dismissed review was invalidated and would start the diff too late.
  */
 export function reviewBaseline(ownReviews: OwnReview[]): string | null {
-  const active = ownReviews.filter((review) => review.state !== "DISMISSED" && review.state !== "PENDING");
-  const newest = newestReview(active) ?? newestReview(ownReviews);
+  const newest = latestReview(ownReviews, FINISHED_REVIEWS) ?? latestReview(ownReviews, ["DISMISSED", "PENDING"]);
   return newest?.commitSha ?? null;
 }
 
@@ -32,12 +31,4 @@ export function resurfaceReason(input: {
   if (input.comments.some((comment) => comment.outdated)) return OUTDATED;
   if (input.comments.some((comment) => input.changedFiles.includes(comment.path))) return FILE_CHANGED;
   return null;
-}
-
-function newestReview(reviews: OwnReview[]): OwnReview | undefined {
-  // ISO-8601 timestamps from GitHub sort correctly as strings, which matches the jq original.
-  return reviews.reduce<OwnReview | undefined>(
-    (newest, review) => (newest === undefined || review.submittedAt > newest.submittedAt ? review : newest),
-    undefined,
-  );
 }

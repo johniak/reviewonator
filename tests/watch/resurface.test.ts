@@ -94,8 +94,8 @@ describe("reviewBaseline", () => {
   it("does not let a dismissed review shadow the active review it sits on top of", () => {
     expect(
       reviewBaseline([
-        review("CHANGES_REQUESTED", "1", "aaa"),
-        review("DISMISSED", "2", "bbb"),
+        review("CHANGES_REQUESTED", "2026-01-01T00:00:00Z", "aaa"),
+        review("DISMISSED", "2026-01-02T00:00:00Z", "bbb"),
       ]),
     ).toBe("aaa");
   });
@@ -103,8 +103,8 @@ describe("reviewBaseline", () => {
   it("falls back to the newest review when all of them were dismissed", () => {
     expect(
       reviewBaseline([
-        review("DISMISSED", "1", "aaa"),
-        review("DISMISSED", "2", "bbb"),
+        review("DISMISSED", "2026-01-01T00:00:00Z", "aaa"),
+        review("DISMISSED", "2026-01-02T00:00:00Z", "bbb"),
       ]),
     ).toBe("bbb");
   });
@@ -112,10 +112,20 @@ describe("reviewBaseline", () => {
   it("ignores a pending review when an active one exists", () => {
     expect(
       reviewBaseline([
-        review("COMMENTED", "1", "aaa"),
-        review("PENDING", "2", "bbb"),
+        review("COMMENTED", "2026-01-01T00:00:00Z", "aaa"),
+        review("PENDING", "2026-01-02T00:00:00Z", "bbb"),
       ]),
     ).toBe("aaa");
+  });
+
+  it("lets the later entry win between reviews submitted at the same time", () => {
+    const at = "2026-01-01T00:00:00Z";
+    expect(reviewBaseline([review("COMMENTED", at, "aaa"), review("APPROVED", at, "bbb")])).toBe("bbb");
+    expect(reviewBaseline([review("APPROVED", at, "bbb"), review("COMMENTED", at, "aaa")])).toBe("aaa");
+  });
+
+  it("treats a review without a submission time as the oldest", () => {
+    expect(reviewBaseline([review("DISMISSED", "", "bbb"), review("DISMISSED", "2026-01-01T00:00:00Z", "aaa")])).toBe("aaa");
   });
 
   it("returns null when there is no review of yours", () => {

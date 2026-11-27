@@ -1,5 +1,5 @@
 import type { Filter, GroupSettings, RepositoryWatch, Rule } from "./config";
-import type { Viewer, WatchedPullRequest } from "./pull-request";
+import { FINISHED_REVIEWS, latestReview, type Viewer, type WatchedPullRequest } from "./pull-request";
 
 export type RuleGroups = { rule: Rule; items: WatchedPullRequest[] }[];
 
@@ -20,16 +20,13 @@ export function matchesFilter(pr: WatchedPullRequest, filter: Filter, viewer: Vi
   return true;
 }
 
-/** True when the viewer's latest finished review covers the current head commit. */
+/**
+ * True when the viewer is done with the current head. For `reviewed`, any finished review of it counts. For `approved`,
+ * the latest approval or change request of it decides, so a comment after an approval (a reply, for example) keeps it done.
+ */
 export function isDone(pr: WatchedPullRequest, doneWhen: GroupSettings["doneWhen"]): boolean {
-  const latest = pr.ownReviews
-    .filter((review) => review.state !== "PENDING" && review.state !== "DISMISSED")
-    .reduce<WatchedPullRequest["ownReviews"][number] | undefined>(
-      (best, review) => (best === undefined || Date.parse(review.submittedAt) >= Date.parse(best.submittedAt) ? review : best),
-      undefined,
-    );
-  if (latest === undefined || latest.commitSha !== pr.headSha) return false;
-  return doneWhen === "approved" ? latest.state === "APPROVED" : true;
+  if (doneWhen === "approved") return latestReview(pr.ownReviews, ["APPROVED", "CHANGES_REQUESTED"], pr.headSha)?.state === "APPROVED";
+  return latestReview(pr.ownReviews, FINISHED_REVIEWS, pr.headSha) !== undefined;
 }
 
 export function groupByRules(
