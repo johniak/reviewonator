@@ -44,9 +44,10 @@ export type WatchDeps = {
 
 /**
  * `events` is `--events`: the my-reviews skill reads the event lines and runs the reviews they start. Without it nobody
- * would run them, so no review is queued or started, and notices go to `log`.
+ * would run them, so no review is queued or started, and notices go to `log`. `newSession` is `--new-session`, the
+ * first start of a `/my-reviews watch`: that session has heard no notice yet, so the saved ones are forgotten.
  */
-export type WatchOptions = { once?: boolean; signal?: AbortSignal; events?: boolean };
+export type WatchOptions = { once?: boolean; signal?: AbortSignal; events?: boolean; newSession?: boolean };
 
 export async function runWatch(deps: WatchDeps, options: WatchOptions = {}): Promise<void> {
   if (deps.platform !== "darwin" || !deps.config.targets.includes("claude")) throw new Error(WATCH_NEEDS_MACOS);
@@ -54,6 +55,10 @@ export async function runWatch(deps: WatchDeps, options: WatchOptions = {}): Pro
   if (!watch || Object.keys(watch.repositories).length === 0) throw new Error("No repository to watch. Run reviewonator watch setup.");
   await takeWatchLock(deps.env, deps.now(), deps.bootTime);
   try {
+    if (options.events && options.newSession) {
+      const { notices: _heard, ...state } = await loadWatchState(deps.env);
+      await saveWatchState(state, deps.env);
+    }
     const watcher = new Watcher(deps, watch, options.events === true, options.signal);
     await watcher.checkPermissions();
     while (!options.signal?.aborted) {

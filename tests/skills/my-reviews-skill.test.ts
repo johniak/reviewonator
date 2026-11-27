@@ -11,7 +11,12 @@ describe("my-reviews skill", () => {
     expect(skill).toContain("Keep every cell short: the summary is one sentence of at most 12 words.");
     expect(skill).toContain("Then offer at most four pull requests to review now, in group order, and follow the reviewonator skill for the chosen one.");
     expect(skill).toContain("When a pull request's automatic review is ready, open its Reviewonator page instead of starting another review.");
-    expect(skill).toContain("For watch, start reviewonator watch --events with the Monitor tool, using the longest timeout, and start it again whenever it expires.");
+    expect(skill).toContain(
+      "For watch, start reviewonator watch --events --new-session with the Monitor tool, using the longest timeout, and start it again whenever it expires.",
+    );
+    expect(skill).toContain(
+      "Use --new-session only for the first start of each /my-reviews watch; every re-arm runs reviewonator watch --events without it, so the user does not hear the same notice again.",
+    );
     expect(skill).toContain(
       "For each line with \"event\":\"review\", spawn one background agent that follows the reviewonator skill for that URL and mode, reads the repository's instructions from contextDir, and keeps every temporary file in workDir.",
     );

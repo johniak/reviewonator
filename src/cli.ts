@@ -44,7 +44,7 @@ Usage:
   reviewonator respond <PR_URL> --review-file <PATH>
   reviewonator deliver <PR_URL> --review-file <PATH> [--final]
   reviewonator inbox [owner/repo] [--json]
-  reviewonator watch [--events]
+  reviewonator watch [--events [--new-session]]
   reviewonator watch setup [owner/repo]
   reviewonator watch report <PR_URL> --failed <REASON>
   reviewonator setup [--targets claude,codex] [--comment-language L] [--reviewer-language L] [--mode full|early] [--reconfigure]
@@ -81,6 +81,7 @@ async function main(): Promise<void> {
       force: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
       events: { type: "boolean", default: false },
+      "new-session": { type: "boolean", default: false },
       failed: { type: "string" },
     },
   });
@@ -184,7 +185,7 @@ async function main(): Promise<void> {
     }
     if (positionals.length !== 1) throw new Error(help);
     try {
-      await watch(values.events);
+      await watch(values.events, values["new-session"]);
     } catch (error) {
       // The Monitor tool reads stdout only, so an agent learns why the watcher ended from this line.
       if (values.events) process.stdout.write(`${JSON.stringify({ event: "stopped", text: error instanceof Error ? error.message : String(error) })}\n`);
@@ -341,7 +342,7 @@ async function watchSetup(repo: string | undefined): Promise<void> {
   }
 }
 
-async function watch(events: boolean): Promise<void> {
+async function watch(events: boolean, newSession: boolean): Promise<void> {
   const config = await readConfig(process.env);
   const platform = currentPlatform();
   if (!config) throw new Error(WATCH_NEEDS_MACOS);
@@ -370,7 +371,7 @@ async function watch(events: boolean): Promise<void> {
     fetch,
     config,
     bootTime: bootTime(),
-  }, { events, signal: stop.signal });
+  }, { events, newSession, signal: stop.signal });
   // A dialog still on screen must not keep a stopped watcher running.
   process.exit();
 }

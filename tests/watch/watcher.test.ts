@@ -465,6 +465,25 @@ describe("runWatch", () => {
     expect(emitted).toEqual([notice]);
   });
 
+  it("reports the notices again in a new session, and only once in it", async () => {
+    await saveWatchState(settledState({}), env);
+    const config = installConfig(unclaimed({ autoReview: true }));
+    const missing = requiredAllowRules({ stateDir, workingDirectories: [], home });
+    const notice = JSON.stringify({
+      event: "notice",
+      text: `Automatic reviews are off until these Claude Code permissions are allowed: ${missing.join(", ")}. Run reviewonator watch setup.`,
+    });
+
+    await runWatch(deps({ config }), { once: true, events: true });
+    await runWatch(deps({ config }), { once: true, events: true });
+    expect(emitted).toEqual([notice]);
+
+    // A new /my-reviews watch has not heard anything yet; its re-arms after a Monitor timeout run without --new-session.
+    await runWatch(deps({ config }), { once: true, events: true, newSession: true });
+    await runWatch(deps({ config }), { once: true, events: true });
+    expect(emitted).toEqual([notice, notice]);
+  });
+
   it("cancels an untouched session through the cancel endpoint", async () => {
     await allowAutomaticReviews();
     await saveWatchState(settledState(), env);

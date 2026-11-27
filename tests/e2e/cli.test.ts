@@ -1,14 +1,15 @@
 // @vitest-environment node
 
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ReviewDocument } from "../../src/domain/review";
 import { liveStatePath, writeLiveState } from "../../src/server/live-state";
+import { requiredAllowRules } from "../../src/watch/permissions";
 import { readReviewRecord, writeReviewRecord } from "../../src/watch/records";
 
 const fixtureDir = resolve("tests/e2e/fixtures");
@@ -276,6 +277,41 @@ describe("Reviewonator CLI end-to-end", () => {
       expect(stderr).toBe("");
     }, 30_000);
 
+    it("reports a notice the previous session already heard when it starts a new session", async () => {
+      const env = await watchEnv({ REVIEWONATOR_TEST_PLATFORM: "darwin" });
+      const directory = env.REVIEWONATOR_STATE_DIR!;
+      const bin = await mkdtemp(join(tmpdir(), "reviewonator-watch-bin-"));
+      for (const name of ["osascript", "open"]) await writeFile(join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+      await writeFile(join(env.REVIEWONATOR_CONFIG_DIR!, "config.json"), JSON.stringify({
+        version: 2, targets: ["claude"], skillRoots: {}, languages: { comments: "English", reviewerNotes: "English" },
+        watch: { repositories: { "acme/widgets": { rules: [], resurface: { notify: "none" } } } },
+      }));
+      const rules = requiredAllowRules({ stateDir: directory, workingDirectories: [], home: process.env.HOME ?? homedir() });
+      const text = `Automatic reviews are off until these Claude Code permissions are allowed: ${rules.join(", ")}. Run reviewonator watch setup.`;
+      await mkdir(join(directory, "watch"), { recursive: true });
+      await writeFile(join(directory, "watch", "state.json"), JSON.stringify({ repos: {}, notices: [text] }));
+
+      const child = spawn("bun", ["src/cli.ts", "watch", "--events", "--new-session"], {
+        cwd: process.cwd(),
+        env: { ...env, PATH: `${bin}${delimiter}${env.PATH}` },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      activeChildren.add(child);
+      const exit = waitForExit(child);
+      let stdout = "";
+      const firstLine = await new Promise<string>((resolveLine, reject) => {
+        const timeout = setTimeout(() => reject(new Error("No event line.")), 15_000);
+        child.stdout.on("data", (chunk) => {
+          stdout += chunk.toString();
+          if (stdout.includes("\n")) { clearTimeout(timeout); resolveLine(stdout.split("\n")[0]); }
+        });
+      });
+      child.kill("SIGTERM");
+      await exit;
+
+      expect(JSON.parse(firstLine)).toEqual({ event: "notice", text });
+    }, 30_000);
+
     it("exits and removes its lock soon after a stop, even while gh hangs", async () => {
       const env = await watchEnv({ REVIEWONATOR_TEST_PLATFORM: "darwin", REVIEWONATOR_TEST_GH_SLOW_USER: "1" });
       await writeFile(join(env.REVIEWONATOR_CONFIG_DIR!, "config.json"), JSON.stringify({
@@ -323,7 +359,7 @@ describe("Reviewonator CLI end-to-end", () => {
 
     it("lists watch and watch report in the help text", async () => {
       const { stdout } = await run("bun", ["src/cli.ts", "--help"], { cwd: process.cwd() });
-      expect(stdout).toContain("reviewonator watch [--events]");
+      expect(stdout).toContain("reviewonator watch [--events [--new-session]]");
       expect(stdout).toContain("reviewonator watch setup [owner/repo]");
       expect(stdout).toContain("reviewonator watch report <PR_URL> --failed <REASON>");
     });

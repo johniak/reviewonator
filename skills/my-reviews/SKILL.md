@@ -28,7 +28,7 @@ Then offer at most four pull requests to review now, in group order, and follow 
 
 Show the list once per `/my-reviews watch`, then tell the user in one line that they can ask you to stop watching.
 
-For watch, start reviewonator watch --events with the Monitor tool, using the longest timeout, and start it again whenever it expires. Re-arm only when the Monitor ended because its timeout expired, and do it silently. The watcher prints one JSON line per event on stdout; diagnostics go to stderr. Do not print the tables again on every check.
+For watch, start reviewonator watch --events --new-session with the Monitor tool, using the longest timeout, and start it again whenever it expires. Use --new-session only for the first start of each /my-reviews watch; every re-arm runs reviewonator watch --events without it, so the user does not hear the same notice again. Re-arm only when the Monitor ended because its timeout expired, and do it silently. The watcher prints one JSON line per event on stdout; diagnostics go to stderr. Do not print the tables again on every check.
 
 Events:
 
