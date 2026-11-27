@@ -70,6 +70,17 @@ describe("WatchGitHub", () => {
     ]);
   });
 
+  it("passes the owner and name as strings, so a numeric repository name stays a name", async () => {
+    const pulls = await github().openPullRequests("acme/2048", "me");
+    expect(pulls.map((pull) => pull.number)).toEqual([1, 2, 3]);
+  });
+
+  it("reads the newest reviews of a pull request with more than 100 reviews", async () => {
+    const [busy] = await github().openPullRequests("acme/busy", "me");
+    expect(busy.reviewCount).toBe(140);
+    expect(busy.ownReviews).toEqual([{ state: "APPROVED", commitSha: "head5", submittedAt: "2026-11-21T10:00:00Z" }]);
+  });
+
   it("marks comments without a position as outdated", async () => {
     expect(await github().ownInlineComments("acme/widgets", 7, "me")).toEqual([
       { path: "src/a.ts", outdated: false },

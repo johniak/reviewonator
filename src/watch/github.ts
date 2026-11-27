@@ -16,6 +16,7 @@ export type RepositoryProfile = {
 /** Any non-zero exit from `gh`, or output that is not what GitHub documents. Callers skip the check and retry later. */
 export class GitHubUnavailableError extends Error {}
 
+/** `reviews(last: 100)`: a busy pull request keeps the viewer's newest reviews, which decide whether they are done. */
 const query = `query ReviewonatorOpenPullRequests($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 50, states: OPEN, after: $cursor) {
@@ -28,7 +29,7 @@ const query = `query ReviewonatorOpenPullRequests($owner: String!, $name: String
         reviewRequests(first: 20) {
           nodes { requestedReviewer { ... on User { login } ... on Team { slug organization { login } } } }
         }
-        reviews(first: 100) {
+        reviews(last: 100) {
           totalCount
           nodes { author { login } state commit { oid } submittedAt }
         }
@@ -123,8 +124,9 @@ export class WatchGitHub {
     const pulls: WatchedPullRequest[] = [];
     let cursor: string | null = null;
     do {
-      const args = ["api", "graphql", "-f", `query=${query}`, "-F", `owner=${owner}`, "-F", `name=${name}`];
-      if (cursor) args.push("-F", `cursor=${cursor}`);
+      // -f keeps every value a string; -F would turn a repository named 2048 into a number.
+      const args = ["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`];
+      if (cursor) args.push("-f", `cursor=${cursor}`);
       const page = this.parse(pullRequestPage, await this.json(args)).data.repository.pullRequests;
       pulls.push(...page.nodes.map((node) => toWatchedPullRequest(repo, node, viewerLogin)));
       cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;

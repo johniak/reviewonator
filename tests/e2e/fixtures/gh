@@ -38,6 +38,18 @@ case "$1" in
     ;;
   api)
     case " $* " in
+      *"ReviewonatorOpenPullRequests"*" -F owner="[0-9]*|*"ReviewonatorOpenPullRequests"*" -F name="[0-9]*)
+        # -F turns a number into an integer, which GitHub refuses for a String! variable.
+        printf '%s\n' "gh: Variable \$name of type String! was provided invalid value" >&2
+        exit 1
+        ;;
+      *"ReviewonatorOpenPullRequests"*"name=busy"*)
+        # A pull request with more than 100 reviews: only the last 100 hold the viewer's newest review.
+        case " $* " in
+          *"reviews(last: 100)"*) cat "$FIXTURE_DIR/watch/graphql-busy-last.json" ;;
+          *) cat "$FIXTURE_DIR/watch/graphql-busy-first.json" ;;
+        esac
+        ;;
       *"ReviewonatorOpenPullRequests"*"name=gone"*)
         printf '%s\n' "GraphQL: Could not resolve to a Repository with the name 'acme/gone'. (repository)" >&2
         exit 1
