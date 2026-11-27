@@ -95,7 +95,7 @@ describe("prepareContextDirectory", () => {
     await git(["init", "--quiet", origin]);
     await writeFile(join(origin, "README.md"), "hello\n");
     await git(["-C", origin, "add", "README.md"]);
-    await git(["-C", origin, "-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "--quiet", "-m", "init"]);
+    await git(["-C", origin, "-c", "user.email=a@b.c", "-c", "user.name=a", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "init"]);
     // gh repo clone stands in for a plain git clone of the local origin.
     const runner: CommandRunner = {
       run: (command, args) => command === "gh"

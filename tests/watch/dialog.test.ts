@@ -62,6 +62,9 @@ describe("showGroupDialog", () => {
     expect(await showGroupDialog(fakeRunner([cancelled]), "G", [item(1, "t")])).toEqual({ action: "later" });
     // The timeout kills osascript, which then exits without a message.
     expect(await showGroupDialog(fakeRunner([{ exitCode: 143 }]), "G", [item(1, "t")])).toEqual({ action: "later" });
+    // An unanswered list picker outlasts System Events' Apple event timeout, which is a give-up too.
+    const timedOut = { exitCode: 1, stderr: "123:456: execution error: System Events got an error: AppleEvent timed out. (-1712)\n" };
+    expect(await showGroupDialog(fakeRunner([clicked("Choose…"), timedOut]), "G", [item(1, "a"), item(2, "b")])).toEqual({ action: "later" });
   });
 
   it("says why osascript could not show a dialog, such as a missing automation permission", async () => {
