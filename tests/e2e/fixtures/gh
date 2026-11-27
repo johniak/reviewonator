@@ -38,7 +38,13 @@ case "$1" in
     ;;
   api)
     case " $* " in
-      *"ReviewonatorOpenPullRequests"*"cursor=CURSOR1"*) cat "$FIXTURE_DIR/watch/graphql-page2.json" ;;
+      *"ReviewonatorOpenPullRequests"*"cursor=CURSOR1"*)
+        if [ "${REVIEWONATOR_TEST_GH_FAIL_PAGE2:-}" = "1" ]; then
+          printf '%s\n%s\n' "gh: API rate limit exceeded (HTTP 403)" "Try again later." >&2
+          exit 1
+        fi
+        cat "$FIXTURE_DIR/watch/graphql-page2.json"
+        ;;
       *"ReviewonatorOpenPullRequests"*) cat "$FIXTURE_DIR/watch/graphql-page1.json" ;;
       *" user/teams"*)
         if [ "${REVIEWONATOR_TEST_GH_TEAMS_FORBIDDEN:-}" = "1" ]; then

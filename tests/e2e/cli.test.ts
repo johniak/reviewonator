@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ReviewDocument } from "../../src/domain/review";
 import { liveStatePath, writeLiveState } from "../../src/server/live-state";
-import { writeReviewRecord } from "../../src/watch/records";
+import { readReviewRecord, writeReviewRecord } from "../../src/watch/records";
 
 const fixtureDir = resolve("tests/e2e/fixtures");
 const reviewFile = join(fixtureDir, "review.json");
@@ -187,6 +187,114 @@ describe("Reviewonator CLI end-to-end", () => {
         env: await inboxEnv({ REVIEWONATOR_TEST_GH_TEAMS_FORBIDDEN: "1" }),
       });
       expect(stderr).toContain("Team review requests are not shown: gh cannot read your teams. Run gh auth refresh -s read:org.");
+    });
+  });
+
+  describe("watch", () => {
+    const watchEnv = async (extra: NodeJS.ProcessEnv = {}) => {
+      const directory = await mkdtemp(join(tmpdir(), "reviewonator-watch-e2e-"));
+      return {
+        ...process.env,
+        REVIEWONATOR_NO_UPDATE_CHECK: "1",
+        REVIEWONATOR_STATE_DIR: directory,
+        REVIEWONATOR_CONFIG_DIR: directory,
+        REVIEWONATOR_CLAUDE_SETTINGS: join(directory, "settings.json"),
+        ...extra,
+        PATH: `${fixtureDir}${delimiter}${process.env.PATH}`,
+      };
+    };
+    const reviewUrl = "https://github.com/acme/widgets/pull/3";
+
+    it("needs macOS even with Claude Code installed", async () => {
+      const env = await watchEnv({ REVIEWONATOR_TEST_PLATFORM: "linux" });
+      // With no watched repository, a run that ignored the platform would stop with another message, never a dialog.
+      await writeFile(join(env.REVIEWONATOR_CONFIG_DIR!, "config.json"), JSON.stringify({
+        version: 2, targets: ["claude"], skillRoots: {}, languages: { comments: "English", reviewerNotes: "English" },
+      }));
+      const failure = await run("bun", ["src/cli.ts", "watch", "--events"], { cwd: process.cwd(), env })
+        .then(() => null, (error: { code: number; stderr: string; stdout: string }) => error);
+      expect(failure?.code).toBe(1);
+      expect(failure?.stderr).toBe("reviewonator watch needs macOS and Claude Code.\n");
+      expect(failure?.stdout).toBe("");
+    });
+
+    it("prints event lines while it watches and releases its lock when stopped", async () => {
+      const env = await watchEnv({ REVIEWONATOR_TEST_PLATFORM: "darwin" });
+      const directory = env.REVIEWONATOR_STATE_DIR!;
+      // No group raises dialogs, and stand-ins for osascript and open record any call instead of reaching the desktop.
+      const bin = await mkdtemp(join(tmpdir(), "reviewonator-watch-bin-"));
+      const captured = join(bin, "captured.txt");
+      await writeFile(captured, "");
+      for (const name of ["osascript", "open"]) {
+        await writeFile(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${captured}"\n`, { mode: 0o755 });
+      }
+      await writeFile(join(env.REVIEWONATOR_CONFIG_DIR!, "config.json"), JSON.stringify({
+        version: 2, targets: ["claude"], skillRoots: {}, languages: { comments: "English", reviewerNotes: "English" },
+        watch: {
+          repositories: {
+            "acme/widgets": { rules: [{ name: "Unclaimed", match: { requested: "nobody" }, notify: "none" }], resurface: { notify: "none" } },
+          },
+        },
+      }));
+
+      const child = spawn("bun", ["src/cli.ts", "watch", "--events"], {
+        cwd: process.cwd(),
+        env: { ...env, PATH: `${bin}${delimiter}${env.PATH}` },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      activeChildren.add(child);
+      const exit = waitForExit(child);
+      let stdout = "";
+      let stderr = "";
+      child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+      const firstLine = await new Promise<string>((resolveLine, reject) => {
+        const timeout = setTimeout(() => reject(new Error(`No event line. ${stderr}`)), 15_000);
+        child.stdout.on("data", (chunk) => {
+          stdout += chunk.toString();
+          if (stdout.includes("\n")) { clearTimeout(timeout); resolveLine(stdout.split("\n")[0]); }
+        });
+      });
+
+      expect(JSON.parse(firstLine)).toMatchObject({
+        event: "notice",
+        text: expect.stringMatching(/^Automatic reviews are off until these Claude Code permissions are allowed: Bash\(gh --version:\*\), .*\. Run reviewonator watch setup\.$/),
+      });
+      const lock = join(directory, "watch", "watch.lock");
+      expect(await readFile(lock, "utf8")).toBe(`${child.pid}\n`);
+
+      child.kill("SIGTERM");
+      expect(await exit).toBe(0);
+      await expect(readFile(lock, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(captured, "utf8")).toBe("");
+      expect(stderr).toBe("");
+    }, 30_000);
+
+    it("reports a failed automatic review into its record", async () => {
+      const env = await watchEnv();
+      await writeReviewRecord({
+        prUrl: reviewUrl, repo: "acme/widgets", number: 3, headSha: "head3", status: "started", openBrowser: false,
+        mode: "full", queuedAt: "2026-11-27T10:00:00.000Z", startedAt: "2026-11-27T10:05:00.000Z",
+      }, env);
+
+      await run("bun", ["src/cli.ts", "watch", "report", reviewUrl, "--failed", "Bash(gh pr diff) was denied."], { cwd: process.cwd(), env });
+
+      expect(await readReviewRecord(reviewUrl, env)).toMatchObject({
+        status: "failed", failure: "Bash(gh pr diff) was denied.", failureShown: false, startedAt: "2026-11-27T10:05:00.000Z",
+      });
+    });
+
+    it("refuses to report a pull request without an automatic review", async () => {
+      const env = await watchEnv();
+      const failure = await run("bun", ["src/cli.ts", "watch", "report", reviewUrl, "--failed", "denied"], { cwd: process.cwd(), env })
+        .then(() => null, (error: { code: number; stderr: string }) => error);
+      expect(failure?.code).toBe(1);
+      expect(failure?.stderr).toBe(`No automatic review was found for ${reviewUrl}.\n`);
+    });
+
+    it("lists watch and watch report in the help text", async () => {
+      const { stdout } = await run("bun", ["src/cli.ts", "--help"], { cwd: process.cwd() });
+      expect(stdout).toContain("reviewonator watch [--events]");
+      expect(stdout).toContain("reviewonator watch report <PR_URL> --failed <REASON>");
     });
   });
 

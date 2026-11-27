@@ -17,6 +17,8 @@ export type WatchState = {
   lastCheckAt?: string;
   /** When the watcher last woke from a gap longer than two checks, such as a sleeping laptop. */
   awakeSince?: string;
+  /** The notices the watcher last reported, so a restarted watcher does not report them again. */
+  notices?: string[];
   repos: Record<string, RepositoryWatchState>;
 };
 
@@ -25,6 +27,7 @@ const timesByNumber = z.record(z.string(), z.string());
 const watchStateSchema: z.ZodType<WatchState> = z.object({
   lastCheckAt: z.string().optional(),
   awakeSince: z.string().optional(),
+  notices: z.array(z.string()).optional(),
   repos: z.record(z.string(), z.object({
     firstSeen: z.record(z.string(), z.object({ headSha: z.string(), at: z.string() })),
     lastDialog: z.record(z.string(), timesByNumber),

@@ -21,6 +21,7 @@ afterEach(async () => {
 const state: WatchState = {
   lastCheckAt: "2026-11-27T12:05:00.000Z",
   awakeSince: "2026-11-27T09:00:00.000Z",
+  notices: ["Automatic reviews are off."],
   repos: {
     "acme/widgets": {
       firstSeen: { 12: { headSha: "abc", at: "2026-11-27T12:00:00.000Z" } },

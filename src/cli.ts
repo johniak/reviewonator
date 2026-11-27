@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import packageJson from "../package.json" with { type: "json" };
 import favicon from "../web/favicon.svg" with { type: "text" };
@@ -18,6 +19,7 @@ import { runUninstall } from "./install/uninstall";
 import { readConfig } from "./install/config";
 import { buildInbox, renderInbox } from "./watch/inbox";
 import { WatchGitHub } from "./watch/github";
+import { reportFailedReview, runWatch, WATCH_NEEDS_MACOS } from "./watch/watcher";
 import type { WatchConfig } from "./watch/config";
 import { GhReleaseSource } from "./update/releases";
 import { runUpdate } from "./update/self-update";
@@ -39,6 +41,8 @@ Usage:
   reviewonator respond <PR_URL> --review-file <PATH>
   reviewonator deliver <PR_URL> --review-file <PATH> [--final]
   reviewonator inbox [owner/repo] [--json]
+  reviewonator watch [--events]
+  reviewonator watch report <PR_URL> --failed <REASON>
   reviewonator setup [--targets claude,codex] [--comment-language L] [--reviewer-language L] [--mode full|early] [--reconfigure]
                      [--claude-skill-dir DIR] [--codex-skill-dir DIR]
   reviewonator update [--force]
@@ -72,6 +76,8 @@ async function main(): Promise<void> {
       reconfigure: { type: "boolean", default: false },
       force: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
+      events: { type: "boolean", default: false },
+      failed: { type: "string" },
     },
   });
 
@@ -154,6 +160,17 @@ async function main(): Promise<void> {
   if (positionals[0] === "inbox") {
     if (positionals.length > 2) throw new Error(help);
     await showInbox(positionals[1], values.json);
+    return;
+  }
+
+  if (positionals[0] === "watch") {
+    if (positionals[1] === "report") {
+      if (!positionals[2] || positionals.length !== 3 || !values.failed?.trim()) throw new Error(help);
+      await reportFailedReview(positionals[2], values.failed, process.env);
+      return;
+    }
+    if (positionals.length !== 1) throw new Error(help);
+    await watch(values.events);
     return;
   }
 
@@ -271,6 +288,37 @@ async function showInbox(repoArgument: string | undefined, json: boolean): Promi
     process.stderr.write("Team review requests are not shown: gh cannot read your teams. Run gh auth refresh -s read:org.\n");
   }
   process.stdout.write(json ? `${JSON.stringify(inboxes)}\n` : renderInbox(inboxes));
+}
+
+async function watch(events: boolean): Promise<void> {
+  const config = await readConfig(process.env);
+  // Tests replace the platform to check the refusal; the watcher itself never reads process.platform.
+  const platform = (process.env.REVIEWONATOR_TEST_PLATFORM || process.platform) as NodeJS.Platform;
+  if (!config) throw new Error(WATCH_NEEDS_MACOS);
+  const runner = new BunCommandRunner();
+  const stop = new AbortController();
+  // A watcher that stops removes its lock, so the next one starts without asking whether this one still runs.
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      stop.abort();
+      // A check stuck in gh must not keep a stopped watcher alive; the next watcher takes over a dead pid's lock.
+      setTimeout(() => process.exit(), 5_000).unref();
+    });
+  }
+  await runWatch({
+    runner,
+    github: new WatchGitHub(runner),
+    env: process.env,
+    platform,
+    now: () => new Date(),
+    sleep: (ms) => delay(ms, undefined, { signal: stop.signal }).catch(() => undefined),
+    emit: (line) => process.stdout.write(`${line}\n`),
+    log: (line) => process.stderr.write(`${line}\n`),
+    fetch,
+    config,
+  }, { events, signal: stop.signal });
+  // A dialog still on screen must not keep a stopped watcher running.
+  process.exit();
 }
 
 async function defaultInboxRepositories(runner: BunCommandRunner, config: WatchConfig | undefined): Promise<string[]> {
