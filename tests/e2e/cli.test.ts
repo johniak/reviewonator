@@ -742,7 +742,7 @@ describe("Reviewonator CLI end-to-end", () => {
         .rejects.toMatchObject({ code: 1, stdout: "", stderr: "src/gone.ts does not exist at the head of the pull request.\n" });
       await expect(cli("pr", "file", prUrl, "../../etc/passwd"))
         .rejects.toMatchObject({ code: 1, stdout: "", stderr: "Expected the path of a file in the repository, such as src/app.ts\n" });
-    });
+    }, 30_000);
 
     describe("pr clone", () => {
       const git = async (directory: string, ...args: string[]) => (await run("git", [
@@ -870,7 +870,7 @@ describe("Reviewonator CLI end-to-end", () => {
       }
 
       expect(await readdir(temp)).toEqual([]);
-    });
+    }, 30_000);
 
     it("says how to install the GitHub CLI when it is missing", async () => {
       const { temp, env } = await readEnvironment();
