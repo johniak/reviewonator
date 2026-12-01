@@ -1,0 +1,5 @@
+#!/bin/sh
+# A review of a GitLab merge request must never reach for the GitHub CLI. This one records that it was called.
+if [ -n "${REVIEWONATOR_TEST_GH_CALLS:-}" ]; then printf '%s\n' "$*" >> "$REVIEWONATOR_TEST_GH_CALLS"; fi
+printf '%s\n' "gh fixture: unexpected call: $*" >&2
+exit 3

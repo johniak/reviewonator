@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { CheckCircle2, EyeOff, ExternalLink, Send, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReviewEvent } from "../../src/domain/review";
+import { useHost, type HostTerms } from "../host";
 import type { ReviewComment } from "../types";
 import { MarkdownText } from "./MarkdownText";
 import { AuthorBadge, SeverityBadge } from "./SeverityBadge";
@@ -18,10 +19,13 @@ type Props = {
   onPublish: (input: { body: string; event: ReviewEvent }) => void;
 };
 
-const eventLabels: Record<ReviewEvent, { label: string; description: string }> = {
-  COMMENT: { label: "Comment", description: "Submit feedback without a formal decision." },
-  APPROVE: { label: "Approve", description: "Approve these pull request changes." },
-  REQUEST_CHANGES: { label: "Request changes", description: "Block approval until issues are addressed." },
+const eventLabels: Record<ReviewEvent, { label: string; describe: (host: HostTerms) => string }> = {
+  COMMENT: {
+    label: "Comment",
+    describe: (host) => ["Submit feedback without a formal decision.", host.commentEffect].filter(Boolean).join(" "),
+  },
+  APPROVE: { label: "Approve", describe: (host) => `Approve these ${host.request} changes.` },
+  REQUEST_CHANGES: { label: "Request changes", describe: () => "Block approval until issues are addressed." },
 };
 
 export function PublishDialog({
@@ -35,6 +39,7 @@ export function PublishDialog({
   onOpenChange,
   onPublish,
 }: Props) {
+  const host = useHost();
   const [body, setBody] = useState(initialBody);
   const [event, setEvent] = useState(initialEvent);
   const [confirmed, setConfirmed] = useState(false);
@@ -53,7 +58,7 @@ export function PublishDialog({
         <Dialog.Content className="publish-dialog" aria-describedby="publish-description">
           <div className="dialog-heading">
             <div>
-              <Dialog.Title>Publish this review to GitHub?</Dialog.Title>
+              <Dialog.Title>Publish this review to {host.name}?</Dialog.Title>
               <Dialog.Description id="publish-description">
                 Nothing is sent until you confirm the exact review below.
               </Dialog.Description>
@@ -76,14 +81,14 @@ export function PublishDialog({
                   />
                   <span>
                     <strong>{eventLabels[value].label}</strong>
-                    <small>{eventLabels[value].description}</small>
+                    <small>{eventLabels[value].describe(host)}</small>
                   </span>
                 </label>
               ))}
             </fieldset>
 
             <label className="publish-body-field">
-              <span>Review summary posted to GitHub (optional)</span>
+              <span>Review summary posted to {host.name} (optional)</span>
               <textarea rows={7} value={body} onChange={(event) => setBody(event.target.value)} />
             </label>
 
@@ -94,7 +99,7 @@ export function PublishDialog({
               </div>
               <p className="private-content-note">
                 <EyeOff aria-hidden="true" size={14} />
-                Private {reviewerLanguage} explanations are excluded from this GitHub review.
+                Private {reviewerLanguage} explanations are excluded from this {host.name} review.
               </p>
               <div className="publish-comment-list" role="region" aria-label="Included comments list" tabIndex={0}>
                 {comments.length === 0 ? (
@@ -123,7 +128,7 @@ export function PublishDialog({
                 onChange={(event) => setConfirmed(event.target.checked)}
               />
               <CheckCircle2 aria-hidden="true" size={17} />
-              I confirm that Reviewonator may publish this review to GitHub.
+              I confirm that Reviewonator may publish this review to {host.name}.
             </label>
             {error && <p className="error-message" role="alert">{error}</p>}
             <button
@@ -135,9 +140,11 @@ export function PublishDialog({
               {publishing ? "Publishing…" : "Publish review"}
               {publishing ? null : <Send aria-hidden="true" size={16} />}
             </button>
-            <a href="https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests" target="_blank" rel="noreferrer">
-              About GitHub reviews <ExternalLink size={13} />
-            </a>
+            {host.reviewsHelpUrl && (
+              <a href={host.reviewsHelpUrl} target="_blank" rel="noreferrer">
+                About {host.name} reviews <ExternalLink size={13} />
+              </a>
+            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

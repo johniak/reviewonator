@@ -44,6 +44,48 @@ describe("project documentation", () => {
     expect(readme).toContain("stays open for follow-up rounds");
   });
 
+  it("documents reviewing a GitLab merge request and what GitLab does differently", () => {
+    const readme = readFileSync("README.md", "utf8");
+    const guide = readFileSync("docs/features.md", "utf8");
+
+    expect(readme).toContain("It reviews GitHub pull requests and [GitLab merge requests](#gitlab-merge-requests).");
+    expect(readme).toContain("### GitLab merge requests");
+    expect(readme).toContain("/reviewonator https://gitlab.com/group/project/-/merge_requests/123");
+    expect(readme).toContain("For GitLab merge requests: [GitLab CLI](https://gitlab.com/gitlab-org/cli) installed and authenticated with `glab auth login`");
+    expect(readme).toContain("Reviewonator reaches GitLab only through the GitLab CLI, `glab`, with the login you already have there.");
+    expect(readme).toContain("log in to it with `glab auth login --hostname <host>`");
+    for (const document of [readme, guide]) {
+      expect(document).toContain("Publishing needs GitLab 19.2 or newer.");
+      expect(document).toContain("because GitLab would publish them too.");
+      expect(document).toContain("line that starts with a command such as `/approve` is published as plain text.");
+    }
+    expect(readme).toContain("GitLab has no **Viewed** flag that Reviewonator can read or set, so the workspace hides the Viewed checkboxes.");
+    expect(readme).toContain("GitLab records it only for someone who may approve the merge request. When GitLab does less than you asked for, the final screen says so.");
+    expect(readme).toContain("A **Comment** review therefore withdraws a change request you made earlier, and the publish dialog says so before you confirm.");
+    expect(readme).toContain("For a server on a port of its own, `glab` keeps the port in its settings: add `--api-host <host>:<port>` to that login.");
+    expect(readme).toContain("The Homebrew formula and `reviewonator update` still use the GitHub CLI, because Reviewonator's own releases live on GitHub.");
+    expect(readme).toContain("For every other server Reviewonator runs `glab` without it, so a link to a server you never logged in to cannot receive your token.");
+    expect(guide).toContain("## Review a GitLab merge request the same way");
+    expect(guide).toContain("the header links to the merge request, the tab is **MR discussion**, and the note is **About this MR**");
+    expect(guide).toContain("When GitLab does less than you asked for, the final screen says exactly what happened and stays open instead of closing by itself.");
+  });
+
+  it("documents the read commands the agent uses instead of the host's own CLI", () => {
+    const readme = readFileSync("README.md", "utf8");
+
+    expect(readme).toContain("reads the pull request through `reviewonator`, reviews it, and writes a validated JSON document");
+    expect(readme).toContain("The agent gets the pull request through these commands, so the skill never calls the host's own CLI. None of them writes to the host, and only `pr clone` writes on your machine:");
+    expect(readme).toContain("reviewonator pr view https://github.com/owner/repository/pull/123");
+    expect(readme).toContain("reviewonator pr diff https://github.com/owner/repository/pull/123");
+    expect(readme).toContain("reviewonator pr discussion https://github.com/owner/repository/pull/123");
+    expect(readme).toContain("reviewonator pr checks https://github.com/owner/repository/pull/123");
+    expect(readme).toContain("reviewonator pr file https://github.com/owner/repository/pull/123 src/app.ts --base");
+    expect(readme).toContain("reviewonator pr clone https://github.com/owner/repository/pull/123 path/to/new-directory");
+    expect(readme).toContain("reviewonator issue view https://github.com/owner/repository/issues/45");
+    expect(readme).toContain("A command the host cannot serve prints `{\"status\": \"unsupported\"}` with the host's name and still exits with 0, so the agent goes on without it.");
+    expect(readme).toContain("The Reviewonator skill never calls `gh` itself");
+  });
+
   it("introduces the private briefing and viewed files in the README", () => {
     const readme = readFileSync("README.md", "utf8");
 

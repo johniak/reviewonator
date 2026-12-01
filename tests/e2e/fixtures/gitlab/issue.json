@@ -1,0 +1,9 @@
+{
+  "id": 501,
+  "iid": 7,
+  "title": "Retry delay ignores the configured backoff",
+  "description": "A timeout from the provider must not charge the customer again.",
+  "state": "opened",
+  "author": { "id": 3, "username": "reporter", "name": "A Reporter" },
+  "web_url": "https://gitlab.com/acme/platform/widgets/-/work_items/7"
+}

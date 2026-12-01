@@ -57,7 +57,7 @@ trap cleanup EXIT
 trap 'cleanup; exit 130' INT TERM
 
 if ! command -v gh >/dev/null 2>&1; then
-  printf '%s\n' "GitHub CLI is required to use Reviewonator. Install it from https://cli.github.com/" >&2
+  printf '%s\n' "GitHub CLI is required to review GitHub pull requests and to update Reviewonator. Install it from https://cli.github.com/" >&2
 fi
 
 platform_name() {

@@ -3,7 +3,8 @@ import packageJson from "../package.json" with { type: "json" };
 import favicon from "../web/favicon.svg" with { type: "text" };
 import appHtml from "../web-dist/index.txt" with { type: "text" };
 import { reviewDocumentSchema, validateReviewLocations } from "./domain/review";
-import { GitHubClient } from "./github/client";
+import { hostFor } from "./host/hosts";
+import { runReadCommand } from "./host/read-commands";
 import { BunCommandRunner, openBrowser } from "./platform/command";
 import { createApp } from "./server/app";
 import { FilePreferenceStore } from "./server/preferences";
@@ -26,13 +27,20 @@ import {
   type LiveSessionState,
 } from "./server/live-state";
 
-const help = `Reviewonator — review a GitHub pull request visually
+const help = `Reviewonator — review a GitHub pull request or a GitLab merge request visually
 
 Usage:
   reviewonator <PR_URL> --review-file <PATH> [--live] [--early] [--no-open] [--port <PORT>]
   reviewonator wait <PR_URL>
   reviewonator respond <PR_URL> --review-file <PATH>
   reviewonator deliver <PR_URL> --review-file <PATH> [--final]
+  reviewonator pr view <PR_URL>
+  reviewonator pr diff <PR_URL>
+  reviewonator pr discussion <PR_URL>
+  reviewonator pr checks <PR_URL>
+  reviewonator pr file <PR_URL> <PATH> [--base]
+  reviewonator pr clone <PR_URL> <DIRECTORY>
+  reviewonator issue view <ISSUE_URL>
   reviewonator setup [--targets claude,codex] [--comment-language L] [--reviewer-language L] [--mode full|early] [--reconfigure]
                      [--claude-skill-dir DIR] [--codex-skill-dir DIR]
   reviewonator update [--force]
@@ -40,7 +48,7 @@ Usage:
   reviewonator --version
 
 Requirements:
-  gh must be installed and authenticated.
+  gh must be installed and authenticated for GitHub, and glab for GitLab.
 `;
 
 async function main(): Promise<void> {
@@ -54,6 +62,7 @@ async function main(): Promise<void> {
       live: { type: "boolean", default: false },
       early: { type: "boolean", default: false },
       final: { type: "boolean", default: false },
+      base: { type: "boolean", default: false },
       "no-open": { type: "boolean", default: false },
       port: { type: "string" },
       targets: { type: "string" },
@@ -142,6 +151,21 @@ async function main(): Promise<void> {
     return;
   }
 
+  // What the review agent gets from the host. These commands never touch installed skills, so they run before the sync.
+  if (positionals[0] === "pr" || positionals[0] === "issue") {
+    // The agent may pipe the output into a command that stops reading early, such as `head`.
+    process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") throw error;
+      process.exit(0);
+    });
+    const runner = new BunCommandRunner();
+    await runReadCommand(positionals, { base: values.base }, {
+      hostFor: (url) => hostFor(url, runner),
+      write: (text) => process.stdout.write(text),
+    });
+    return;
+  }
+
   const sync = await syncInstalledSkills();
 
   if (positionals[0] === "wait") {
@@ -178,8 +202,8 @@ async function main(): Promise<void> {
     ? undefined
     : new UpdateChecker({ version: packageJson.version, env: process.env, releases: new GhReleaseSource(runner) });
   updates?.start();
-  const github = new GitHubClient(runner);
-  await github.verifyPrerequisites();
+  const host = hostFor(prUrl, runner);
+  await host.verifyPrerequisites();
 
   const review = await readReviewFile(reviewFile, sync);
   if (new URL(review.prUrl).href !== new URL(prUrl).href) {
@@ -188,11 +212,11 @@ async function main(): Promise<void> {
 
   if (values.early && (review.comments.length > 0 || review.userThreads.length > 0)) throw new Error("An early review must start without findings.");
 
-  const loaded = await github.loadPullRequest(prUrl);
+  const loaded = await host.loadPullRequest(prUrl);
   validateReviewLocations(review, loaded.patch);
 
   const session = new ReviewSession(
-    loaded.pullRequest, loaded.patch, review, github, loaded.discussion, live, loaded.viewedFiles,
+    loaded.pullRequest, loaded.patch, review, host, loaded.discussion, live, loaded.viewedFiles,
     { early: values.early },
   );
   const token = crypto.randomUUID();

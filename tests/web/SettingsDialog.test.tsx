@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GitHubGateway, LoadedPullRequest, PublishedReview } from "../../src/github/client";
+import type { LoadedPullRequest, PublishedReview, ReviewHost } from "../../src/host/review-host";
 import { createApp } from "../../src/server/app";
 import { FilePreferenceStore } from "../../src/server/preferences";
 import { ReviewSession } from "../../src/server/session";
@@ -15,11 +15,14 @@ import { applyStoredTheme } from "../../web/theme";
 import { discussion, patch, pullRequest, review } from "../fixtures";
 import { closePage, indexHtml, openPage, runFirstPaintScript } from "./page";
 
-class SettingsGateway implements GitHubGateway {
+class SettingsGateway implements ReviewHost {
+  readonly name: string = "GitHub";
   async verifyPrerequisites() {}
   async loadPullRequest(): Promise<LoadedPullRequest> { return { pullRequest, patch, discussion, viewedFiles: [] }; }
   async setFileViewed() {}
   async getHeadSha() { return pullRequest.headRefOid; }
+  fileUrl(_pr: unknown, path: string) { return `https://github.com/acme/widgets/blob/head-sha/${path}`; }
+  commitUrl(_pr: unknown, oid: string) { return `https://github.com/acme/widgets/commit/${oid}`; }
   async loadFileContext() { return { oldContent: "", newContent: "" }; }
   async publishReview(): Promise<PublishedReview> { throw new Error("Not used."); }
 }

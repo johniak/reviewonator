@@ -127,7 +127,7 @@ describe("reviewonator setup end-to-end", () => {
 
     expect(exitCode).toBe(0);
     expect(stderr).toContain("Select one or more targets (comma-separated, for example 1,2): ");
-    expect(stderr).toContain("Language for comments published to GitHub [English]: ");
+    expect(stderr).toContain("Language for published review comments [English]: ");
     expect(stderr).toContain("Language for private reviewer notes [English]: ");
     expect(stderr).toContain("Select a mode [1]: ");
     expect(JSON.parse(await readFile(join(root, "config", "config.json"), "utf8"))).toMatchObject({

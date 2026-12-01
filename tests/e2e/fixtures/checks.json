@@ -1,0 +1,5 @@
+[
+  { "name": "test", "bucket": "fail", "workflow": "CI", "description": "", "link": "https://github.com/acme/widgets/actions/runs/1/job/2" },
+  { "name": "lint", "bucket": "pass", "workflow": "CI", "description": "", "link": "https://github.com/acme/widgets/actions/runs/1/job/3" },
+  { "name": "deploy-preview", "bucket": "pending", "workflow": "", "description": "Waiting for the build", "link": "" }
+]

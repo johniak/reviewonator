@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "prUrl": "https://gitlab.com/acme/platform/widgets/-/merge_requests/42",
+  "languages": {
+    "comments": "English",
+    "reviewerNotes": "Polish"
+  },
+  "summary": "The implementation is close, but the new retry path can execute the same payment twice after a network timeout.",
+  "recommendation": "REQUEST_CHANGES",
+  "briefing": {
+    "ticket": {
+      "key": "ACME-142",
+      "title": "Retry card payments after provider timeouts",
+      "url": "https://gitlab.com/acme/platform/widgets/-/work_items/142"
+    },
+    "text": "Ticket prosi, żeby płatność po timeoucie u dostawcy była ponawiana, zamiast od razu kończyć się błędem. PR dodaje ponawianie w retry.ts i nową opcję w konfiguracji z liczbą prób. Rozjazd: ticket wymaga limitu prób, a pętla w retry.ts może ponawiać bez końca."
+  },
+  "userThreads": [
+    {
+      "id": "U1",
+      "path": "src/payments/retry.ts",
+      "line": 8,
+      "side": "RIGHT",
+      "messages": [
+        { "id": "U1-M1", "author": "user", "body": "Can this retry charge the customer twice?" },
+        { "id": "U1-M2", "author": "agent", "body": "The provider contract is unclear, so I cannot prove that yet." }
+      ]
+    },
+    {
+      "id": "U2",
+      "path": "src/payments/retry.ts",
+      "line": 9,
+      "side": "RIGHT",
+      "messages": [
+        { "id": "U2-M1", "author": "user", "body": "This loop may never stop." },
+        { "id": "U2-M2", "author": "agent", "body": "The worker has an external deadline, so this may be bounded." }
+      ]
+    }
+  ],
+  "comments": [
+    {
+      "id": "S1",
+      "type": "line",
+      "severity": "bug",
+      "path": "src/payments/retry.ts",
+      "line": 8,
+      "side": "RIGHT",
+      "body": "A timeout does not prove that the provider rejected the charge. Retrying here without a stable idempotency key can create a second successful payment. Reuse the same key across all attempts.",
+      "reviewerExplanation": "Co: Wszystkie próby muszą używać tego samego klucza idempotencji. Dlaczego: Timeout może wystąpić po przyjęciu płatności, więc ponowienie bez klucza może obciążyć klienta drugi raz."
+    },
+    {
+      "id": "S2",
+      "type": "line",
+      "severity": "warning",
+      "path": "src/payments/retry.ts",
+      "line": 9,
+      "side": "RIGHT",
+      "body": "This retry has no upper bound. A persistent provider failure will keep a worker occupied indefinitely. Add a configured attempt limit and surface the terminal failure.",
+      "reviewerExplanation": "Co: Pętla ponowień potrzebuje konfigurowalnego limitu prób. Dlaczego: Trwała awaria providera pozostawi workera zajętego bez końca i może zablokować obsługę kolejnych zadań."
+    },
+    {
+      "id": "G1",
+      "type": "general",
+      "severity": "suggestion",
+      "body": "Add an integration test for a timeout that happens after the provider accepted the charge.",
+      "reviewerExplanation": "Co: Należy przetestować timeout występujący już po przyjęciu płatności. Dlaczego: To scenariusz, który ujawnia ryzyko podwójnego obciążenia i nie jest pokryty zwykłym testem nieudanej próby."
+    }
+  ]
+}

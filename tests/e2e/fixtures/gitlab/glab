@@ -1,0 +1,136 @@
+#!/bin/sh
+# A GitLab behind `glab` for the end-to-end tests. It keeps drafts and what was published as files in
+# $REVIEWONATOR_TEST_GITLAB_STATE, so a test can read what a review really left behind.
+set -eu
+
+FIXTURE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+STATE=${REVIEWONATOR_TEST_GITLAB_STATE:-}
+PROJECT="projects/acme%2Fplatform%2Fwidgets"
+MERGE_REQUEST="$PROJECT/merge_requests/42"
+
+not_found() {
+  printf '%s\n' "{\"message\":\"$1\"}"
+  printf '%s\n' "glab: $1 (HTTP 404)" >&2
+  exit 1
+}
+
+need_state() {
+  if [ -z "$STATE" ]; then
+    printf '%s\n' "glab fixture: this test must not write to GitLab" >&2
+    exit 3
+  fi
+  mkdir -p "$STATE/drafts" "$STATE/published"
+}
+
+case "$1" in
+  --version)
+    printf '%s\n' "glab 1.128.0 (fixture)"
+    ;;
+  auth)
+    if [ "$2 $3 $4" != "status --hostname gitlab.com" ]; then exit 2; fi
+    if [ "${REVIEWONATOR_TEST_GLAB_LOGGED_OUT:-}" = "1" ]; then exit 1; fi
+    ;;
+  mr)
+    if [ "$*" != "mr diff 42 --repo https://gitlab.com/acme/platform/widgets --raw" ]; then exit 2; fi
+    cat "$FIXTURE_DIR/mr.patch"
+    ;;
+  repo)
+    # glab repo clone acme/platform/widgets <directory> -- <git clone flags>, with the server named in GITLAB_HOST.
+    if [ "$2" != "clone" ] || [ "$3" != "acme/platform/widgets" ] || [ "$5" != "--" ]; then exit 2; fi
+    if [ "${GITLAB_HOST:-}" != "gitlab.com" ]; then exit 2; fi
+    # The real glab takes the server from the remote of a checkout it is started in, whatever GITLAB_HOST says.
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      printf '%s\n' "glab fixture: clone was started inside a checkout" >&2
+      exit 2
+    fi
+    directory=$4
+    shift 5
+    exec git clone "$@" "$REVIEWONATOR_TEST_REMOTE" "$directory"
+    ;;
+  api)
+    endpoint=$2
+    case " $* " in *" --hostname gitlab.com "*) ;; *) exit 2 ;; esac
+    method=GET
+    case " $* " in
+      *" --method POST "*) method=POST ;;
+      *" --method DELETE "*) method=DELETE ;;
+    esac
+    # GitLab reads the fields of a body only when it is labelled as JSON.
+    case " $* " in
+      *" --input - "*)
+        case " $* " in
+          *" --header Content-Type: application/json "*) ;;
+          *) printf '%s\n' "glab fixture: a body without Content-Type: application/json" >&2; exit 1 ;;
+        esac
+        ;;
+    esac
+    case "$method $endpoint" in
+      "GET version") printf '%s\n' '{"version":"19.7.0-pre","revision":"fixture"}' ;;
+      "GET user") printf '%s\n' '{"username":"reviewer","name":"The Reviewer"}' ;;
+      # A test that clones says which commit its repository has as the head of the merge request.
+      "GET $MERGE_REQUEST") sed "s/head-sha/${REVIEWONATOR_TEST_GITLAB_HEAD:-head-sha}/g" "$FIXTURE_DIR/mr.json" ;;
+      "GET $MERGE_REQUEST/commits?per_page=100") cat "$FIXTURE_DIR/commits.ndjson" ;;
+      "GET $MERGE_REQUEST/discussions?per_page=100") cat "$FIXTURE_DIR/discussions.ndjson" ;;
+      "GET $MERGE_REQUEST/closes_issues?per_page=100")
+        printf '%s\n' '{"iid":7,"title":"Retry delay ignores the configured backoff","web_url":"https://gitlab.com/acme/platform/widgets/-/work_items/7"}'
+        ;;
+      "GET $MERGE_REQUEST/notes?sort=desc&order_by=created_at&per_page="*) printf '%s\n' '[]' ;;
+      "GET $MERGE_REQUEST/approvals") printf '%s\n' '{"user_can_approve":true,"user_has_approved":false,"approved_by":[]}' ;;
+      "GET $MERGE_REQUEST/reviewers?per_page=100")
+        if [ -n "$STATE" ] && [ -f "$STATE/reviewer_state" ]; then
+          printf '{"user":{"username":"reviewer"},"state":"%s"}\n' "$(cat "$STATE/reviewer_state")"
+        fi
+        ;;
+      "GET $MERGE_REQUEST/draft_notes?per_page=100")
+        if [ -n "$STATE" ] && [ -d "$STATE/drafts" ]; then
+          for draft in "$STATE"/drafts/*.json; do
+            [ -e "$draft" ] || continue
+            printf '{"id":%s}\n' "$(basename "$draft" .json)"
+          done
+        fi
+        ;;
+      "POST $MERGE_REQUEST/draft_notes")
+        need_state
+        # grep reports "no match" as a failure, which must not stop this script.
+        count=$(ls "$STATE/drafts" "$STATE/published" | grep -c '\.json$' || true)
+        id=$((700 + count))
+        cat > "$STATE/drafts/$id.json"
+        printf '{"id":%s,"line_code":"fixture_%s"}\n' "$id" "$id"
+        ;;
+      "DELETE $MERGE_REQUEST/draft_notes/"*)
+        need_state
+        rm -f "$STATE/drafts/${endpoint##*/}.json"
+        ;;
+      "POST $MERGE_REQUEST/draft_notes/bulk_publish")
+        need_state
+        cat > "$STATE/bulk_publish.json"
+        for draft in "$STATE"/drafts/*.json; do
+          [ -e "$draft" ] || continue
+          mv "$draft" "$STATE/published/"
+        done
+        # GitLab records a plain review for someone who may not request changes.
+        case "${REVIEWONATOR_TEST_GITLAB_MAY_NOT_REQUEST_CHANGES:-}$(cat "$STATE/bulk_publish.json")" in
+          1*'"reviewer_state"'*) printf '%s' "reviewed" > "$STATE/reviewer_state" ;;
+          *'"reviewer_state":"requested_changes"'*) printf '%s' "requested_changes" > "$STATE/reviewer_state" ;;
+          *'"reviewer_state":"reviewed"'*) printf '%s' "reviewed" > "$STATE/reviewer_state" ;;
+        esac
+        ;;
+      "POST $MERGE_REQUEST/approve")
+        need_state
+        cat > "$STATE/approve.json"
+        printf '%s' "approved" > "$STATE/reviewer_state"
+        printf '%s\n' '{"approved":true}'
+        ;;
+      "GET projects/99/pipelines/5/jobs?per_page=100") cat "$FIXTURE_DIR/jobs.ndjson" ;;
+      "GET projects/99/pipelines/5/bridges?per_page=100") ;;
+      "GET $PROJECT/issues/7") cat "$FIXTURE_DIR/issue.json" ;;
+      "GET $PROJECT/issues/7/notes?sort=asc&order_by=created_at&per_page=100") cat "$FIXTURE_DIR/issue-notes.ndjson" ;;
+      "GET $PROJECT/repository/files/src%2Fpayments%2Fretry.ts/raw?ref=head-sha") cat "$FIXTURE_DIR/../retry.new.txt" ;;
+      "GET $PROJECT/repository/files/src%2Fpayments%2Fretry.ts/raw?ref=merge-base-sha") cat "$FIXTURE_DIR/../retry.old.txt" ;;
+      "GET $PROJECT/repository/files/"*) not_found "404 File Not Found" ;;
+      "GET $PROJECT/repository/blobs/"*) not_found "404 Blob Not Found" ;;
+      *) not_found "404 Not Found" ;;
+    esac
+    ;;
+  *) exit 2 ;;
+esac

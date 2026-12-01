@@ -1,0 +1,17 @@
+{
+  "id": 9001,
+  "iid": 42,
+  "project_id": 77,
+  "title": "Retry card payments after provider timeouts",
+  "description": "Retries the charge when the provider times out.\n\nCloses #7",
+  "state": "opened",
+  "draft": false,
+  "labels": ["payments", "bug"],
+  "author": { "id": 1, "username": "octocat", "name": "The Octocat", "avatar_url": "https://gitlab.com/uploads/-/system/user/avatar/1/avatar.png" },
+  "source_branch": "retry-payments",
+  "target_branch": "main",
+  "sha": "head-sha",
+  "diff_refs": { "base_sha": "merge-base-sha", "start_sha": "target-sha", "head_sha": "head-sha" },
+  "web_url": "https://gitlab.com/acme/platform/widgets/-/merge_requests/42",
+  "head_pipeline": { "id": 5, "project_id": 99, "status": "failed", "sha": "head-sha", "web_url": "https://gitlab.com/acme/platform/widgets/-/pipelines/5" }
+}

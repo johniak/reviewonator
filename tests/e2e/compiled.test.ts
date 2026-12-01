@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { execFile, spawn } from "node:child_process";
-import { access, chmod, link, lstat, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, link, lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -26,47 +26,58 @@ afterEach(() => {
   children.clear();
 });
 
+/** Starts a review session with the update check on, and with the host CLIs of `fixtures` first on PATH. */
+async function startSession(name: string, url: string, fixtures: string, env: NodeJS.ProcessEnv = {}) {
+  const child = spawn(executable, [url, "--review-file", join(fixtures, "review.json"), "--no-open", "--port", "0"], {
+    env: {
+      ...process.env,
+      PATH: `${fixtures}${delimiter}${process.env.PATH}`,
+      REVIEWONATOR_NO_UPDATE_CHECK: "",
+      REVIEWONATOR_STATE_DIR: join(root, name, "state"),
+      REVIEWONATOR_CONFIG_DIR: join(root, name, "config"),
+      REVIEWONATOR_CLAUDE_SKILL_DIR: join(root, name, "claude"),
+      REVIEWONATOR_CODEX_SKILL_DIR: join(root, name, "codex"),
+      ...env,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  children.add(child);
+  let stderr = "";
+  const ready = await new Promise<{ baseUrl: string; token: string }>((resolveReady, reject) => {
+    const timer = setTimeout(() => reject(new Error(`The compiled executable did not start. ${stderr}`)), 15_000);
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+      const match = stderr.match(/(http:\/\/127\.0\.0\.1:\d+\/)#([\w-]+)/);
+      if (match) {
+        clearTimeout(timer);
+        resolveReady({ baseUrl: match[1], token: match[2] });
+      }
+    });
+  });
+  return async (path: string) => await (await fetch(new URL(path, ready.baseUrl), {
+    headers: { authorization: `Bearer ${ready.token}` },
+  })).json();
+}
+
 describe("compiled executable installed by the install script", () => {
   it("offers an update found through gh", async () => {
-    const child = spawn(executable, [
-      "https://github.com/acme/widgets/pull/42",
-      "--review-file", join(fixtureDir, "review.json"),
-      "--no-open",
-      "--port", "0",
-    ], {
-      env: {
-        ...process.env,
-        PATH: `${fixtureDir}${delimiter}${process.env.PATH}`,
-        REVIEWONATOR_NO_UPDATE_CHECK: "",
-        REVIEWONATOR_STATE_DIR: join(root, "state"),
-        REVIEWONATOR_CONFIG_DIR: join(root, "config"),
-        REVIEWONATOR_CLAUDE_SKILL_DIR: join(root, "claude"),
-        REVIEWONATOR_CODEX_SKILL_DIR: join(root, "codex"),
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    children.add(child);
-    let stderr = "";
-    const ready = await new Promise<{ baseUrl: string; token: string }>((resolveReady, reject) => {
-      const timer = setTimeout(() => reject(new Error(`The compiled executable did not start. ${stderr}`)), 15_000);
-      child.stderr.on("data", (chunk) => {
-        stderr += chunk.toString();
-        const match = stderr.match(/(http:\/\/127\.0\.0\.1:\d+\/)#([\w-]+)/);
-        if (match) {
-          clearTimeout(timer);
-          resolveReady({ baseUrl: match[1], token: match[2] });
-        }
-      });
-    });
+    const get = await startSession("github", "https://github.com/acme/widgets/pull/42", fixtureDir);
 
-    const response = await fetch(new URL("/api/update-notice", ready.baseUrl), {
-      headers: { authorization: `Bearer ${ready.token}` },
-    });
-
-    expect((await response.json()).notice).toMatchObject({
+    expect((await get("/api/update-notice")).notice).toMatchObject({
       latest: "99.0.0",
       releaseUrl: "https://github.com/johniak/reviewonator/releases/tag/v99.0.0",
     });
+  }, 30_000);
+
+  it("reviews a GitLab merge request with a GitHub CLI that does not work, asking it only for the latest release", async () => {
+    const ghCalls = join(root, "gitlab-gh-calls");
+    const get = await startSession("gitlab", "https://gitlab.com/acme/platform/widgets/-/merge_requests/42", join(fixtureDir, "gitlab"), {
+      REVIEWONATOR_TEST_GH_CALLS: ghCalls,
+    });
+
+    expect(await get("/api/update-notice")).toEqual({ notice: null });
+    expect(await get("/api/session")).toMatchObject({ host: "GitLab", pullRequest: { number: 42 } });
+    expect(await readFile(ghCalls, "utf8")).toBe("api repos/johniak/reviewonator/releases/latest --jq .tag_name\n");
   }, 30_000);
 });
 

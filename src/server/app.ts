@@ -3,6 +3,7 @@ import { streamSSE } from "hono/streaming";
 import { z, ZodError } from "zod";
 import { defaultPreferences, preferenceChangeSchema, type Preferences, type PreferenceStore } from "../domain/preferences";
 import type { UpdateNoticeSource } from "../domain/update";
+import { UnsupportedByHostError } from "../host/review-host";
 import { ClosedSessionError, CommentChangeError, ReviewSession, StalePullRequestError } from "./session";
 
 type AppDependencies = {
@@ -133,6 +134,9 @@ export function createApp({ html, favicon, token, session, updates, preferences 
     }
     if (error instanceof ClosedSessionError) {
       return context.json({ error: error.message }, 410);
+    }
+    if (error instanceof UnsupportedByHostError) {
+      return context.json({ status: "unsupported", error: error.message }, 501);
     }
     console.error(error);
     return context.json({ error: error instanceof Error ? error.message : "Unexpected error" }, 500);

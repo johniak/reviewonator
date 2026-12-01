@@ -1,6 +1,7 @@
 import { ChevronRight, ExternalLink, EyeOff, LoaderCircle, Ticket } from "lucide-react";
 import type { PullRequest } from "../../src/domain/pull-request";
 import type { Briefing } from "../../src/domain/review";
+import { useHost } from "../host";
 import { MarkdownText } from "./MarkdownText";
 
 export interface PullRequestPeople {
@@ -28,6 +29,7 @@ export function PrBriefing({ briefing, people, reviewerLanguage, collapsed, onCo
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
 }) {
+  const host = useHost();
   const { ticket, text } = briefing;
   const ticketLabel = ticket && (
     <>
@@ -49,7 +51,7 @@ export function PrBriefing({ briefing, people, reviewerLanguage, collapsed, onCo
             onClick={() => onCollapsedChange(!collapsed)}
           >
             <ChevronRight aria-hidden="true" size={14} />
-            About this PR
+            About this {host.abbreviation}
           </button>
         </h2>
         {!ticket && <span className="briefing-source">No ticket found, based on the code only</span>}
@@ -65,7 +67,7 @@ export function PrBriefing({ briefing, people, reviewerLanguage, collapsed, onCo
       {!collapsed && (
         <>
           <p className="briefing-people">
-            PR by <strong>{people.author}</strong>
+            {host.abbreviation} by <strong>{people.author}</strong>
             {people.contributors.length > 0 && (
               <> · Commits also by {people.contributors.map((name, index) => (
                 <span key={name}>{index > 0 && ", "}<strong>{name}</strong></span>
@@ -82,14 +84,15 @@ export function PrBriefing({ briefing, people, reviewerLanguage, collapsed, onCo
 
 /** Stands in for About this PR while an early review waits for the agent's first delivery. */
 export function PrBriefingPending() {
+  const host = useHost();
   return (
     <section className="pr-briefing pr-briefing-pending" aria-labelledby="pr-briefing-title">
       <div className="pr-briefing-heading">
-        <h2 id="pr-briefing-title">About this PR</h2>
+        <h2 id="pr-briefing-title">About this {host.abbreviation}</h2>
       </div>
       <p className="briefing-pending">
         <LoaderCircle className="spin" aria-hidden="true" size={14} />
-        The AI is reading the pull request
+        The AI is reading the {host.request}
       </p>
     </section>
   );

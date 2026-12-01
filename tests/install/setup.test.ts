@@ -86,7 +86,7 @@ describe("reviewonator setup", () => {
 
     expect(prompter.questions).toEqual([
       "Install the Reviewonator skill for:\n  1) Claude Code\n  2) Codex\nSelect one or more targets (comma-separated, for example 1,2): ",
-      "Language for comments published to GitHub [English]: ",
+      "Language for published review comments [English]: ",
       "Language for private reviewer notes [English]: ",
       MODE_PROMPT,
     ]);
@@ -104,7 +104,7 @@ describe("reviewonator setup", () => {
     expect(fixture.lines).toContain("Default review mode: Early");
     expect(fixture.lines).toContain(`Installed Claude Code skill: ${join(fixture.claudeRoot, "reviewonator")}`);
     expect(fixture.lines).toContain(`Installed Codex skill: ${join(fixture.codexRoot, "reviewonator")}`);
-    expect(fixture.lines).toContain("GitHub comment language: German");
+    expect(fixture.lines).toContain("Published comment language: German");
     expect(fixture.lines).toContain("Private reviewer note language: French");
   });
 
@@ -127,7 +127,7 @@ describe("reviewonator setup", () => {
     await runSetup({ reconfigure: true }, fixture.context(prompter));
 
     expect(prompter.questions[0]).toMatch(/Select one or more targets \(comma-separated, for example 1,2\) \[1,2\]: $/);
-    expect(prompter.questions[1]).toBe("Language for comments published to GitHub [German]: ");
+    expect(prompter.questions[1]).toBe("Language for published review comments [German]: ");
     expect(prompter.questions[2]).toBe("Language for private reviewer notes [French]: ");
     expect(prompter.questions[3]).toBe(MODE_PROMPT);
     expect((await readConfig(fixture.env))?.targets).toEqual(["claude", "codex"]);

@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PullRequest } from "../../src/domain/pull-request";
 import type { PublishRequest, ReviewComment } from "../../src/domain/review";
-import type { GitHubGateway, LoadedPullRequest, PublishedReview } from "../../src/github/client";
+import type { LoadedPullRequest, PublishedReview, ReviewHost } from "../../src/host/review-host";
 import { createApp } from "../../src/server/app";
 import { FilePreferenceStore } from "../../src/server/preferences";
 import { ReviewSession } from "../../src/server/session";
@@ -15,13 +15,16 @@ import { App, buildPublishBody, CompletionScreen, describeFilePath } from "../..
 import { discussion, patch, pullRequest, review, userThread } from "../fixtures";
 import { closePage, indexHtml, openPage } from "./page";
 
-class AppGateway implements GitHubGateway {
+class AppGateway implements ReviewHost {
+  readonly name: string = "GitHub";
   async verifyPrerequisites() {}
   viewedCalls: Array<{ path: string; viewed: boolean }> = [];
   viewedError?: Error;
 
   async loadPullRequest(): Promise<LoadedPullRequest> { return { pullRequest, patch, discussion, viewedFiles: [] }; }
   async getHeadSha() { return pullRequest.headRefOid; }
+  fileUrl(_pr: PullRequest, path: string) { return `https://github.com/acme/widgets/blob/head-sha/${path}`; }
+  commitUrl(_pr: PullRequest, oid: string) { return `https://github.com/acme/widgets/commit/${oid}`; }
   async loadFileContext() { return { oldContent: "export function answer() {\n  return 41;\n}", newContent: "export function answer() {\n  const answer = 42;\n  return answer;\n}" }; }
   async publishReview(_pr: PullRequest, _request: PublishRequest, _comments: ReviewComment[]): Promise<PublishedReview> {
     return { id: 1, url: "https://github.com/acme/widgets/pull/42#review-1", state: "COMMENTED" };
@@ -191,6 +194,20 @@ describe("GitHub review body", () => {
 
     await screen.findByRole("heading", { name: "Review summary" });
     expect(screen.queryByRole("region", { name: "About this PR" })).not.toBeInTheDocument();
+  });
+
+  it("offers no Viewed checkbox, count, or mark on a host that cannot mark files as viewed", async () => {
+    const gateway: ReviewHost = Object.assign(new AppGateway(), { name: "Tiny Git", setFileViewed: undefined });
+    serveSession(new ReviewSession(pullRequest, patch, review, gateway, discussion));
+
+    render(createElement(App));
+
+    const file = await screen.findByRole("button", { name: "Open src/example.ts" });
+    await waitFor(() => expect(document.querySelector(".diff-surface")).not.toBeNull());
+    expect(screen.queryByRole("checkbox", { name: "Viewed" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/viewed/i)).not.toBeInTheDocument();
+    expect(file.querySelector(".file-viewed-mark")).toBeNull();
+    expect(screen.getByText("Files changed").closest(".panel-section-heading")?.querySelector("strong")).toHaveTextContent(/^1$/);
   });
 
   it("collapses files viewed on GitHub and keeps the Viewed checkbox in sync", async () => {

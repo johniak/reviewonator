@@ -27,7 +27,10 @@
   ],
   "headRefName": "payment-retries",
   "headRefOid": "head-sha",
+  "isDraft": false,
+  "labels": [{ "id": "LA_fixture1", "name": "payments", "color": "0e8a16" }],
   "number": 42,
+  "state": "OPEN",
   "title": "Make payment retries resilient",
   "url": "https://github.com/acme/widgets/pull/42"
 }

@@ -10,7 +10,7 @@
 
 Reviewonator turns an AI-generated pull request review into a focused, local review workspace. Inspect every finding in its diff context, revise the proposed wording, choose what to include, and publish only after an explicit confirmation.
 
-Reviewonator supports Claude Code and Codex through one shared review workflow.
+Reviewonator supports Claude Code and Codex through one shared review workflow. It reviews GitHub pull requests and [GitLab merge requests](#gitlab-merge-requests).
 
 <p align="center">
   <img src="docs/assets/reviewonator-diff.png" width="1280" alt="Reviewonator review workspace showing About this PR, changed code, a private discussion, and inline findings">
@@ -40,18 +40,19 @@ See the [feature guide](docs/features.md) for a visual walkthrough of the review
 
 ## How it works
 
-1. The installed Claude Code or Codex skill performs a pull request review and writes a validated JSON document.
-2. The `reviewonator` executable retrieves pull request data through your authenticated GitHub CLI session.
+1. The installed Claude Code or Codex skill reads the pull request through `reviewonator`, reviews it, and writes a validated JSON document.
+2. The `reviewonator` executable retrieves pull request data through your authenticated GitHub CLI session, or through the GitLab CLI for a merge request.
 3. A local loopback-only web application opens in your browser. In [early mode](#review-modes) it opens before the agent has finished, and the agent's note and findings arrive when they are ready.
 4. You inspect and edit the proposed review.
 5. Reviewonator publishes only the selected content after an explicit confirmation.
 
-Your GitHub credentials remain in the CLI process. They are never embedded in the page or written to the review JSON.
+Your GitHub or GitLab credentials remain in the CLI process. They are never embedded in the page or written to the review JSON.
 
 ## Requirements
 
 - macOS or Linux on x64 or ARM64
 - [GitHub CLI](https://cli.github.com/) installed and authenticated with `gh auth login`
+- For GitLab merge requests: [GitLab CLI](https://gitlab.com/gitlab-org/cli) installed and authenticated with `glab auth login`
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview), Codex, or both
 - Access to the pull request you want to review
 
@@ -87,7 +88,7 @@ If Reviewonator is installed with Homebrew, the script removes that installation
 
 ### Setup
 
-`reviewonator setup` first requires an explicit multi-select choice for Claude Code, Codex, or both. It never chooses an agent integration silently. It then asks which language the agent should use for comments published to GitHub and for private reviewer notes. Both language choices default to English. Last, it asks for the default [review mode](#review-modes), full or early; full is the default. It installs:
+`reviewonator setup` first requires an explicit multi-select choice for Claude Code, Codex, or both. It never chooses an agent integration silently. It then asks which language the agent should use for published review comments and for private reviewer notes. Both language choices default to English. Last, it asks for the default [review mode](#review-modes), full or early; full is the default. It installs:
 
 - the Claude Code skill in `~/.claude/skills/reviewonator`, when selected;
 - the Codex skill in `~/.agents/skills/reviewonator`, when selected;
@@ -117,7 +118,7 @@ Reviewonator uses ownership markers and refuses to overwrite or remove files it 
 
 ### Codex and GitHub authentication
 
-On macOS, Codex's sandbox may be unable to read the GitHub CLI token stored in Keychain even though `gh auth status` succeeds in your normal terminal. The Reviewonator skill handles this by requesting permission to run authenticated `gh` commands and the Reviewonator process outside the sandbox. Approve only the narrowly scoped commands shown by Codex. This permission lets the process use your existing `gh` login; it does not publish a review. Publication still requires separate, explicit confirmation in the Reviewonator UI.
+On macOS, Codex's sandbox may be unable to read the GitHub CLI token stored in Keychain even though `gh auth status` succeeds in your normal terminal. The Reviewonator skill never calls `gh` itself; it handles this by requesting permission to run the `reviewonator` commands outside the sandbox. Approve only the narrowly scoped commands shown by Codex. This permission lets the process use your existing `gh` login; it does not publish a review. Publication still requires separate, explicit confirmation in the Reviewonator UI.
 
 Do not work around the sandbox by copying the GitHub token into a prompt, configuration file, `GH_TOKEN`, or `GITHUB_TOKEN`.
 
@@ -141,6 +142,26 @@ The shorter `rr` alias runs the same skill: `/rr https://github.com/owner/reposi
 
 > [!TIP]
 > Add a `review` skill to your repository to make every review follow your project's own rules. See [Project review rules](#project-review-rules).
+
+### GitLab merge requests
+
+Pass a merge request URL instead of a pull request URL. The skill, the commands, and the workspace are the same:
+
+```text
+/reviewonator https://gitlab.com/group/project/-/merge_requests/123
+```
+
+Reviewonator reaches GitLab only through the GitLab CLI, `glab`, with the login you already have there. A server of your own is recognized by its merge request URL; log in to it with `glab auth login --hostname <host>`. For a server on a port of its own, `glab` keeps the port in its settings: add `--api-host <host>:<port>` to that login.
+
+What is different on GitLab:
+
+- GitLab has no **Viewed** flag that Reviewonator can read or set, so the workspace hides the Viewed checkboxes.
+- Publishing needs GitLab 19.2 or newer. Reviewonator saves the selected comments as your draft comments and publishes them with the summary as one review. It refuses to publish while you have other unpublished draft comments on that merge request, because GitLab would publish them too.
+- **Approve** publishes the review and then approves the reviewed commit. **Request changes** sets your review state; GitLab records it only for someone who may approve the merge request. When GitLab does less than you asked for, the final screen says so.
+- GitLab keeps one decision per reviewer. A **Comment** review therefore withdraws a change request you made earlier, and the publish dialog says so before you confirm.
+- A review never runs a GitLab quick action: a line that starts with a command such as `/approve` is published as plain text.
+- A token in the environment, such as `GITLAB_TOKEN`, is used only for your default server: the one in `GITLAB_HOST`, or gitlab.com. For every other server Reviewonator runs `glab` without it, so a link to a server you never logged in to cannot receive your token.
+- The Homebrew formula and `reviewonator update` still use the GitHub CLI, because Reviewonator's own releases live on GitHub.
 
 ### Review modes
 
@@ -248,6 +269,20 @@ bun run dev -- https://github.com/owner/repository/pull/123 --review-file path/t
 reviewonator deliver https://github.com/owner/repository/pull/123 --review-file path/to/briefing.json
 reviewonator deliver https://github.com/owner/repository/pull/123 --review-file path/to/review.json --final
 ```
+
+The agent gets the pull request through these commands, so the skill never calls the host's own CLI. None of them writes to the host, and only `pr clone` writes on your machine:
+
+```sh
+reviewonator pr view https://github.com/owner/repository/pull/123        # metadata, state, labels, commits, files, linked issues
+reviewonator pr diff https://github.com/owner/repository/pull/123        # the final combined diff
+reviewonator pr discussion https://github.com/owner/repository/pull/123  # comments, reviews, inline threads
+reviewonator pr checks https://github.com/owner/repository/pull/123      # CI checks and their state
+reviewonator pr file https://github.com/owner/repository/pull/123 src/app.ts --base  # one file at the head, or at the merge base
+reviewonator pr clone https://github.com/owner/repository/pull/123 path/to/new-directory  # a clone with the head checked out
+reviewonator issue view https://github.com/owner/repository/issues/45    # a linked issue
+```
+
+A command the host cannot serve prints `{"status": "unsupported"}` with the host's name and still exits with 0, so the agent goes on without it. `pr view` lists such commands in `unsupported`.
 
 Useful commands:
 

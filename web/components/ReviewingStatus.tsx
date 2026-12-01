@@ -1,10 +1,12 @@
 import { Info, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useHost } from "../host";
 
 /** After this long without a delivery, the agent may have stopped. */
 const stopHintSeconds = 15 * 60;
 
 export function ReviewingStatus({ startedAt }: { startedAt: string }) {
+  const host = useHost();
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -19,7 +21,7 @@ export function ReviewingStatus({ startedAt }: { startedAt: string }) {
       <h2 id="reviewing-status-title">Review summary</h2>
       <div className="reviewing-progress">
         <LoaderCircle className="spin" aria-hidden="true" size={16} />
-        <span>The AI is reviewing this pull request</span>
+        <span>The AI is reviewing this {host.request}</span>
         <span className="reviewing-elapsed" title="Time since the review started">{formatElapsed(elapsed)}</span>
       </div>
       {elapsed >= stopHintSeconds && (

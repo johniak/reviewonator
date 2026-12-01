@@ -1,6 +1,6 @@
 import type { PreferenceChange, Preferences } from "../src/domain/preferences";
 import type { CommentEdit, PublishRequest, RevisionRequest, UserCommentInput } from "../src/domain/review";
-import type { FileContext } from "../src/github/client";
+import type { FileContext, PublishedReview } from "../src/host/review-host";
 import type { UpdateNotice } from "../src/domain/update";
 import type { SessionSnapshot } from "./types";
 
@@ -57,7 +57,7 @@ export const api = {
     method: "POST",
     body: JSON.stringify({ path, viewed }),
   }),
-  publish: (input: PublishRequest) => request<{ status: string; review: { url: string } }>("/api/publish", {
+  publish: (input: PublishRequest) => request<{ status: string; review: PublishedReview }>("/api/publish", {
     method: "POST",
     body: JSON.stringify(input),
   }),

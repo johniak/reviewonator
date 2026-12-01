@@ -105,3 +105,54 @@ function normalizeActor(actor: z.infer<typeof actorSchema>): PullRequestDiscussi
     ...(actor?.avatar_url ? { avatarUrl: actor.avatar_url } : {}),
   };
 }
+
+/** One entry of what `reviewonator pr discussion` prints for the review agent. Every host fills the same fields. */
+export const discussionEntrySchema = z.strictObject({
+  id: z.string(),
+  kind: z.enum(["conversation", "review", "inline"]),
+  author: z.string(),
+  body: z.string(),
+  createdAt: z.string(),
+  url: z.string(),
+  state: z.string().optional(),
+  path: z.string().optional(),
+  line: z.number().optional(),
+  side: z.string().optional(),
+  outdated: z.boolean().optional(),
+  resolved: z.boolean().optional(),
+  /** The `id` of the entry this one replies to. */
+  replyTo: z.string().optional(),
+});
+
+export type DiscussionEntry = z.infer<typeof discussionEntrySchema>;
+
+/** The state of one inline review thread, named by the comment that started it. */
+export type ReviewThreadState = { rootCommentId: number; resolved: boolean; outdated: boolean };
+
+export function describeDiscussion(
+  items: PullRequestDiscussionItem[],
+  threads: ReviewThreadState[],
+): DiscussionEntry[] {
+  const threadByRoot = new Map(threads.map((thread) => [thread.rootCommentId, thread]));
+  return items.map((item) => {
+    const thread = item.kind === "inline"
+      ? threadByRoot.get(item.replyToId ?? Number(item.id.slice("inline-".length)))
+      : undefined;
+    const outdated = thread?.outdated ?? item.outdated;
+    return discussionEntrySchema.parse({
+      id: item.id,
+      kind: item.kind,
+      author: item.author.login,
+      body: item.body,
+      createdAt: item.createdAt,
+      url: item.url,
+      state: item.state,
+      path: item.path,
+      line: item.line,
+      side: item.side,
+      ...(outdated !== undefined ? { outdated } : {}),
+      ...(thread ? { resolved: thread.resolved } : {}),
+      ...(item.replyToId !== undefined ? { replyTo: `inline-${item.replyToId}` } : {}),
+    });
+  });
+}

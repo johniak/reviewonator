@@ -80,12 +80,12 @@ Write UTF-8 JSON matching this shape:
 ## Constraints
 
 - `version` must be `2`.
-- `prUrl` must exactly identify the reviewed GitHub PR.
+- `prUrl` must exactly identify the reviewed pull request. For a GitLab merge request it is the merge request URL, such as `https://gitlab.com/group/project/-/merge_requests/42`.
 - `languages.comments` and `languages.reviewerNotes` must match the installed language configuration.
 - `summary` becomes the editable review body shown on the final confirmation screen. It is always optional, empty by default, and must not repeat or summarize the findings.
-- `briefing` is a private note for the reviewer and is never published to GitHub. `briefing.text` is required when `briefing` is present and has at most 100 words. Omit `briefing.ticket` when no ticket could be read. `briefing.ticket.author` is the person who created the ticket, such as a GitHub login or a Jira reporter name; omit it when unknown.
+- `briefing` is a private note for the reviewer and is never published. `briefing.text` is required when `briefing` is present and has at most 100 words. Omit `briefing.ticket` when no ticket could be read. `briefing.ticket.author` is the person who created the ticket, such as a GitHub login or a Jira reporter name; omit it when unknown.
 - `recommendation` must be `COMMENT`, `APPROVE`, or `REQUEST_CHANGES`.
-- `userThreads` contains private conversations started by the user on diff lines. It is never published to GitHub.
+- `userThreads` contains private conversations started by the user on diff lines. It is never published.
 - User thread IDs and message IDs must be unique and stable across review rounds. Preserve every earlier message verbatim and append new messages in order.
 - A user thread must start with a user message and alternate between `user` and `agent`. An open thread with a final user message requires an agent response in the next review round.
 - When the user is correct, append a clear agent response, create a normal review finding, and set `findingId` to that finding's stable ID.
@@ -100,7 +100,7 @@ Write UTF-8 JSON matching this shape:
 - `included` and `rejected` are optional and default to `false`. A new comment with neither flag starts as pending. Set exactly one flag to `true` only when the comment ID appears in the corresponding `selectedCommentIds` or `rejectedCommentIds` returned by Reviewonator during the previous revision round. Never set both flags on one comment.
 - An agent line comment must include `path`, `line`, and `side: "RIGHT"`. The line must be an added line in the current PR diff. A user-written line comment keeps the `side` and line the user chose.
 - A general comment must not contain `path`, `line`, or `side`.
-- `body` is the exact canonical text proposed for GitHub in the configured comment language.
+- `body` is the exact canonical text proposed for publication in the configured comment language.
 - `reviewerExplanation` is mandatory for agent findings: private context in the configured reviewer-note language. Use natural equivalents of `What: ... Why: ...` to explain what is wrong or should change and the concrete consequence. It is not a translation and is never published to GitHub.
 - `discussion` is an optional private conversation about that finding. It starts with a user message and alternates between `user` and `agent`. Preserve all IDs and earlier messages verbatim. For every finding in `requests`, append exactly one agent response and keep the finding so its discussion remains visible. The agent may update `body` and `reviewerExplanation` when the new evidence changes the finding. Discussion messages are never published to GitHub.
 - Use an empty `comments` array when there are no actionable findings.

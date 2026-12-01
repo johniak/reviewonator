@@ -1,0 +1,19 @@
+{
+  "number": 7,
+  "title": "Payments are charged twice after a provider timeout",
+  "body": "A timeout from the provider must not charge the customer again.",
+  "state": "OPEN",
+  "author": { "id": "U_reporter", "is_bot": false, "login": "reporter", "name": "A Reporter" },
+  "url": "https://github.com/acme/widgets/issues/7",
+  "comments": [
+    {
+      "id": "IC_1",
+      "author": { "login": "maintainer" },
+      "authorAssociation": "MEMBER",
+      "body": "Confirmed on production.",
+      "createdAt": "2026-07-13T09:00:00Z",
+      "url": "https://github.com/acme/widgets/issues/7#issuecomment-1",
+      "viewerDidAuthor": false
+    }
+  ]
+}

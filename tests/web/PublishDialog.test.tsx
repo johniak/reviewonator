@@ -35,6 +35,8 @@ describe("PublishDialog", () => {
 
     const publish = screen.getByRole("button", { name: "Publish review" });
     expect(publish).toBeDisabled();
+    // On GitHub a review without a decision changes nothing else, so the option says nothing more.
+    expect(screen.getByRole("radio", { name: /Comment/ })).toHaveAccessibleName("Comment Submit feedback without a formal decision.");
     expect(screen.getByText("src/example.ts:2")).toBeVisible();
     expect(screen.getByText("General comment")).toBeVisible();
     expect(screen.getByText(review.comments[0].body)).toBeVisible();

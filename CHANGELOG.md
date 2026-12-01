@@ -2,6 +2,25 @@
 
 Each release's notes on GitHub come from its section below. Releases before 0.11.0 are listed on the [releases page](https://github.com/johniak/reviewonator/releases).
 
+## Unreleased
+
+### Added
+
+- Reviewonator reviews GitLab merge requests, on gitlab.com and on a server of your own, through the GitLab CLI (`glab`). Give the skill a merge request URL: the workflow, the commands, and the workspace are the same as for a GitHub pull request. Publishing needs GitLab 19.2 or newer, and the workspace has no **Viewed** checkboxes there because GitLab has no such flag.
+- When the host records less than you asked for, such as a comment instead of a change request, the final screen says so and stays open.
+
+### Changed
+
+- The review agent reads the pull request through Reviewonator itself, with `reviewonator pr view`, `pr diff`, `pr discussion`, and `issue view`, so the skill no longer runs `gh` commands. In Codex, you approve only `reviewonator` commands.
+- The agent can also read CI checks with `reviewonator pr checks`, read one file at the head or at the merge base with `reviewonator pr file`, and clone the pull request with `reviewonator pr clone`.
+- A command the pull request's host cannot serve answers `unsupported` instead of failing, and the page hides what the host cannot do, such as the **Viewed** checkbox.
+- The agent sees whether each inline review thread is resolved or outdated, and which comment a reply answers.
+
+### Fixed
+
+- When the GitHub CLI is not installed, Reviewonator says how to install it instead of `Executable not found`.
+- A file whose name has a character outside ASCII, such as `café.txt`, appears under its real name. Its diff opens and a comment on it can be published.
+
 ## 0.14.1 - 2026-11-23
 
 ### Changed

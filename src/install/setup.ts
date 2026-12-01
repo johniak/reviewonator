@@ -87,7 +87,7 @@ export async function runSetup(options: SetupOptions, context: SetupContext): Pr
   const fallback = existing?.languages ?? await installedLanguages(targets.map((target) => skillDirectory(skillRoots[target])));
   const languages: Languages = {
     comments: givenComments
-      ?? (ask ? await promptLanguage(prompter, "Language for comments published to GitHub", fallback.comments) : fallback.comments),
+      ?? (ask ? await promptLanguage(prompter, "Language for published review comments", fallback.comments) : fallback.comments),
     reviewerNotes: givenReviewer
       ?? (ask ? await promptLanguage(prompter, "Language for private reviewer notes", fallback.reviewerNotes) : fallback.reviewerNotes),
   };
@@ -130,7 +130,7 @@ export async function runSetup(options: SetupOptions, context: SetupContext): Pr
     ...(mode ? { mode } : {}),
   };
   await writeConfig(config, env);
-  context.log(`GitHub comment language: ${languages.comments}`);
+  context.log(`Published comment language: ${languages.comments}`);
   context.log(`Private reviewer note language: ${languages.reviewerNotes}`);
   context.log(mode ? `Default review mode: ${mode === "early" ? "Early" : "Full"}` : MODE_HINT);
   return config;

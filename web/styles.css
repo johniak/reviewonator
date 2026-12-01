@@ -1401,6 +1401,23 @@ a.briefing-ticket:hover { background: var(--pc-bg-hover); border-color: var(--pc
 .completion-revision { color: var(--pc-warning); background: var(--pc-warning-subtle); }
 .completion-commented { color: var(--pc-info); background: var(--pc-info-subtle); }
 .completion-cancelled { color: var(--pc-fg-muted); background: var(--pc-bg-subtle); }
+/* What the host did not do. Specific enough to win over the muted text of the screen. */
+.centered-screen .completion-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 520px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  color: var(--pc-fg-default);
+  background: var(--pc-warning-subtle);
+  border: var(--pc-border-width) solid var(--pc-border-default);
+  border-radius: var(--pc-radius-sm);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+.completion-warning svg { flex: 0 0 auto; margin-top: 2px; color: var(--pc-warning); }
 .auto-close-panel {
   display: flex;
   align-items: center;

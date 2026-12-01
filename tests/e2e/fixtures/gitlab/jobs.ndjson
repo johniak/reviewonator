@@ -1,0 +1,3 @@
+{"id":2,"name":"test","stage":"test","status":"failed","allow_failure":false,"web_url":"https://gitlab.com/acme/platform/widgets/-/jobs/2"}
+{"id":1,"name":"lint","stage":"test","status":"success","allow_failure":false,"web_url":"https://gitlab.com/acme/platform/widgets/-/jobs/1"}
+{"id":3,"name":"deploy","stage":"deploy","status":"manual","allow_failure":true,"web_url":"https://gitlab.com/acme/platform/widgets/-/jobs/3"}

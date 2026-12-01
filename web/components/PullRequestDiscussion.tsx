@@ -7,6 +7,7 @@ import {
   OctagonAlert,
 } from "lucide-react";
 import type { PullRequestDiscussionItem } from "../../src/domain/discussion";
+import { useHost } from "../host";
 import { MarkdownText } from "./MarkdownText";
 
 export function PullRequestDiscussion({
@@ -16,21 +17,22 @@ export function PullRequestDiscussion({
   items: PullRequestDiscussionItem[];
   onSelectFile: (path: string) => void;
 }) {
+  const host = useHost();
   if (items.length === 0) {
     return (
       <section className="discussion-empty">
         <MessagesSquare size={28} />
         <h2>No existing discussion</h2>
-        <p>No one has commented on or reviewed this pull request yet.</p>
+        <p>No one has commented on or reviewed this {host.request} yet.</p>
       </section>
     );
   }
 
   return (
-    <section className="discussion-timeline" aria-label="Existing pull request discussion">
+    <section className="discussion-timeline" aria-label={`Existing ${host.request} discussion`}>
       <div className="discussion-intro">
         <h2>Existing discussion</h2>
-        <p>Comments and reviews already published on this pull request.</p>
+        <p>Comments and reviews already published on this {host.request}.</p>
       </div>
       <div className="discussion-list">
         {items.map((item) => (
@@ -39,9 +41,9 @@ export function PullRequestDiscussion({
               <ActorAvatar item={item} />
               <div className="discussion-author">
                 <strong>{item.author.login}</strong>
-                <span>{describeItem(item)} · {formatDate(item.createdAt)}</span>
+                <span>{describeItem(item, host.request)} · {formatDate(item.createdAt)}</span>
               </div>
-              <a href={item.url} target="_blank" rel="noreferrer" aria-label={`Open ${item.author.login}'s comment on GitHub`}>
+              <a href={item.url} target="_blank" rel="noreferrer" aria-label={`Open ${item.author.login}'s comment on ${host.name}`}>
                 <ExternalLink size={13} />
               </a>
             </div>
@@ -84,9 +86,9 @@ function ReviewState({ state }: { state: string }) {
   return <div className={`discussion-review-state ${content.className}`}>{content.icon}{content.label}</div>;
 }
 
-function describeItem(item: PullRequestDiscussionItem): string {
+function describeItem(item: PullRequestDiscussionItem, request: string): string {
   if (item.kind === "inline") return item.replyToId ? "Inline reply" : "Inline comment";
-  if (item.kind === "review") return "Pull request review";
+  if (item.kind === "review") return `${capitalize(request)} review`;
   return "Conversation comment";
 }
 
@@ -101,4 +103,8 @@ function formatDate(value: string): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value));
+}
+
+function capitalize(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
 }

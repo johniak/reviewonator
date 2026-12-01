@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { PullRequest } from "../../src/domain/pull-request";
 import { reviewDocumentSchema, type PublishRequest, type ReviewComment } from "../../src/domain/review";
-import type { GitHubGateway, LoadedPullRequest, PublishedReview } from "../../src/github/client";
+import { UnsupportedByHostError, type LoadedPullRequest, type PublishedReview, type ReviewHost } from "../../src/host/review-host";
 import { ClosedSessionError, CommentChangeError, ReviewSession, StalePullRequestError } from "../../src/server/session";
 import { patch, pullRequest, review, userThread } from "../fixtures";
 
-class FakeGitHub implements GitHubGateway {
+class FakeGitHub implements ReviewHost {
+  readonly name: string = "GitHub";
   headSha = pullRequest.headRefOid;
   published?: { pr: PullRequest; request: PublishRequest; comments: ReviewComment[] };
   contextCalls = 0;
@@ -16,6 +17,8 @@ class FakeGitHub implements GitHubGateway {
 
   async loadPullRequest(): Promise<LoadedPullRequest> { return { pullRequest, patch, discussion: [], viewedFiles: [] }; }
   async getHeadSha() { return this.headSha; }
+  fileUrl(_pr: PullRequest, path: string) { return `https://github.com/acme/widgets/blob/head-sha/${path}`; }
+  commitUrl(_pr: PullRequest, oid: string) { return `https://github.com/acme/widgets/commit/${oid}`; }
   async loadFileContext() {
     this.contextCalls += 1;
     return { oldContent: "old", newContent: "new" };
@@ -35,6 +38,30 @@ describe("ReviewSession", () => {
     const session = new ReviewSession(pullRequest, patch, review, new FakeGitHub(), [], false, ["src/example.ts"]);
 
     expect(session.snapshot().viewedFiles).toEqual(["src/example.ts"]);
+  });
+
+  it("takes the links to files and commits from the host", () => {
+    const session = new ReviewSession(pullRequest, patch, review, new FakeGitHub());
+
+    expect(session.snapshot().fileUrls).toEqual({ "src/example.ts": "https://github.com/acme/widgets/blob/head-sha/src/example.ts" });
+    expect(session.snapshot().commitUrls).toEqual({ "head-sha": "https://github.com/acme/widgets/commit/head-sha" });
+  });
+
+  it("names the host and reports nothing as unsupported when the host can do everything", () => {
+    const session = new ReviewSession(pullRequest, patch, review, new FakeGitHub());
+
+    expect(session.snapshot()).toMatchObject({ host: "GitHub", unsupported: [] });
+  });
+
+  it("reports viewed files as unsupported on a host that has no such flag, and refuses to set one", async () => {
+    const host: ReviewHost = Object.assign(new FakeGitHub(), { name: "Tiny Git", setFileViewed: undefined });
+    const session = new ReviewSession(pullRequest, patch, review, host);
+
+    expect(session.snapshot()).toMatchObject({ host: "Tiny Git", unsupported: ["viewedFiles"], viewedFiles: [] });
+    const refused = session.setFileViewed({ path: "src/example.ts", viewed: true });
+    await expect(refused).rejects.toBeInstanceOf(UnsupportedByHostError);
+    await expect(refused).rejects.toThrow("Tiny Git does not support marking files as viewed.");
+    expect(session.snapshot().viewedFiles).toEqual([]);
   });
 
   it("marks and unmarks a file as viewed on GitHub", async () => {

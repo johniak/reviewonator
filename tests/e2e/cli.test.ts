@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -661,6 +661,245 @@ describe("Reviewonator CLI end-to-end", () => {
       const { stdout } = await run("bun", ["src/cli.ts", "--help"], { cwd: process.cwd() });
       expect(stdout).toContain("reviewonator deliver <PR_URL> --review-file <PATH> [--final]");
       expect(stdout).toContain("[--early]");
+    });
+  });
+
+  describe("read commands for the review agent", () => {
+    const issueUrl = "https://github.com/acme/widgets/issues/7";
+
+    async function readEnvironment() {
+      const temp = await mkdtemp(join(tmpdir(), "reviewonator-read-"));
+      return {
+        temp,
+        env: {
+          ...process.env,
+          PATH: `${fixtureDir}${delimiter}${process.env.PATH}`,
+          REVIEWONATOR_STATE_DIR: join(temp, "state"),
+          REVIEWONATOR_CONFIG_DIR: join(temp, "config"),
+        },
+      };
+    }
+
+    async function cli(...args: string[]) {
+      const { env } = await readEnvironment();
+      return run("bun", ["src/cli.ts", ...args], { cwd: process.cwd(), env });
+    }
+
+    it("prints the pull request with its linked issues and the ref of its head", async () => {
+      const overview = JSON.parse((await cli("pr", "view", prUrl)).stdout);
+
+      expect(overview).toEqual({
+        host: "GitHub",
+        url: prUrl,
+        number: 42,
+        title: "Make payment retries resilient",
+        body: "Adds resilient retries around payment provider timeouts.",
+        author: "octocat",
+        baseRefName: "main",
+        baseRefOid: "base-sha",
+        headRefName: "payment-retries",
+        headRefOid: "head-sha",
+        headFetchRef: "refs/pull/42/head",
+        state: "open",
+        isDraft: false,
+        labels: ["payments"],
+        commits: [
+          { oid: "head-sha", messageHeadline: "Retry payments after provider timeouts", committedDate: "2026-07-14T12:00:00Z", authors: ["octocat"] },
+          { oid: "second-sha", messageHeadline: "Add retry configuration", committedDate: "2026-07-14T12:15:00Z", authors: ["octocat"] },
+        ],
+        files: [
+          { path: "src/payments/retry.ts", additions: 6, deletions: 1 },
+          { path: "src/config.ts", additions: 2, deletions: 0 },
+        ],
+        linkedIssues: [{ url: issueUrl, title: "Payments are charged twice after a provider timeout" }],
+        unsupported: [],
+      });
+    });
+
+    it("prints the checks, also when one of them failed", async () => {
+      const checks = JSON.parse((await cli("pr", "checks", prUrl)).stdout);
+
+      expect(checks).toEqual([
+        { name: "test", state: "failed", workflow: "CI", url: "https://github.com/acme/widgets/actions/runs/1/job/2" },
+        { name: "lint", state: "passed", workflow: "CI", url: "https://github.com/acme/widgets/actions/runs/1/job/3" },
+        { name: "deploy-preview", state: "pending", description: "Waiting for the build" },
+      ]);
+    });
+
+    it("prints a file as it is at the head, and with --base as it was at the merge base", async () => {
+      const head = await cli("pr", "file", prUrl, "src/payments/retry.ts");
+      const base = await cli("pr", "file", prUrl, "src/payments/retry.ts", "--base");
+
+      expect(head.stdout).toBe(await readFile(join(fixtureDir, "retry.new.txt"), "utf8"));
+      expect(base.stdout).toBe(await readFile(join(fixtureDir, "retry.old.txt"), "utf8"));
+      expect(base.stdout).not.toBe(head.stdout);
+    });
+
+    it("says that a file is missing, and refuses a directory and a path outside the repository", async () => {
+      await expect(cli("pr", "file", prUrl, "src/payments"))
+        .rejects.toMatchObject({ code: 1, stdout: "", stderr: "src/payments is a directory, not a file.\n" });
+      await expect(cli("pr", "file", prUrl, "src/gone.ts"))
+        .rejects.toMatchObject({ code: 1, stdout: "", stderr: "src/gone.ts does not exist at the head of the pull request.\n" });
+      await expect(cli("pr", "file", prUrl, "../../etc/passwd"))
+        .rejects.toMatchObject({ code: 1, stdout: "", stderr: "Expected the path of a file in the repository, such as src/app.ts\n" });
+    });
+
+    describe("pr clone", () => {
+      const git = async (directory: string, ...args: string[]) => (await run("git", [
+        "-C", directory,
+        "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false",
+        ...args,
+      ])).stdout.trim();
+
+      /** A repository whose base branch moved after the pull request branched off, with the head under refs/pull. */
+      async function createRemote(temp: string) {
+        const work = join(temp, "work");
+        const answer = join(work, "answer.ts");
+        await mkdir(work);
+        await git(work, "init", "--quiet", "--initial-branch", "main");
+        await writeFile(answer, "export const answer = 41;\n");
+        await git(work, "add", ".");
+        await git(work, "commit", "--quiet", "--message", "Add the answer");
+        const mergeBase = await git(work, "rev-parse", "HEAD");
+        await git(work, "checkout", "--quiet", "-b", "fix-answer");
+        await writeFile(answer, "export const answer = 41;\nexport const question = \"unknown\";\n");
+        await git(work, "commit", "--quiet", "--all", "--message", "Add the question");
+        const head = await git(work, "rev-parse", "HEAD");
+        await git(work, "checkout", "--quiet", "main");
+        await writeFile(join(work, "README.md"), "Widgets\n");
+        await git(work, "add", ".");
+        await git(work, "commit", "--quiet", "--message", "Describe the project");
+        await git(work, "update-ref", "refs/pull/42/head", head);
+        await git(work, "branch", "--quiet", "-D", "fix-answer");
+        return { remote: work, head, mergeBase };
+      }
+
+      it("clones the head with its history, so git works on it afterwards without the host", async () => {
+        const { temp, env } = await readEnvironment();
+        const { remote, head, mergeBase } = await createRemote(temp);
+        const directory = join(temp, "clone");
+
+        const { stdout } = await run("bun", ["src/cli.ts", "pr", "clone", prUrl, directory], {
+          cwd: process.cwd(),
+          env: { ...env, REVIEWONATOR_TEST_REMOTE: remote },
+        });
+
+        expect(JSON.parse(stdout)).toEqual({ directory, headOid: head, mergeBaseOid: mergeBase });
+        await rm(remote, { recursive: true });
+        expect(await readFile(join(directory, "answer.ts"), "utf8")).toContain("question");
+        expect(await git(directory, "rev-parse", "HEAD")).toBe(head);
+        expect(await git(directory, "merge-base", "origin/main", "HEAD")).toBe(mergeBase);
+        expect(await git(directory, "diff", "--name-only", "origin/main...HEAD")).toBe("answer.ts");
+        expect(await git(directory, "diff", `${mergeBase}..HEAD`)).toContain("+export const question = \"unknown\";");
+        expect(await git(directory, "blame", "--porcelain", "-L", "2,2", "answer.ts")).toContain("summary Add the question");
+        expect(await git(directory, "log", "--format=%s", "origin/main")).toBe("Describe the project\nAdd the answer");
+      });
+
+      it("refuses a directory that already exists and leaves it as it was", async () => {
+        const { temp, env } = await readEnvironment();
+        const directory = join(temp, "existing");
+        await mkdir(directory);
+        await writeFile(join(directory, "notes.txt"), "keep me");
+
+        await expect(run("bun", ["src/cli.ts", "pr", "clone", prUrl, directory], { cwd: process.cwd(), env }))
+          .rejects.toMatchObject({ code: 1, stdout: "", stderr: `${directory} already exists. Name a directory that does not exist yet.\n` });
+        expect(await readdir(directory)).toEqual(["notes.txt"]);
+      });
+    });
+
+    it("prints the diff a review session validates comment lines against", async () => {
+      const { stdout } = await cli("pr", "diff", prUrl);
+
+      expect(stdout).toBe(await readFile(join(fixtureDir, "pr.patch"), "utf8"));
+    });
+
+    it("ends quietly when the reader of a large diff stops early", async () => {
+      const { env } = await readEnvironment();
+
+      const { stdout, stderr } = await run("sh", ["-c", `bun src/cli.ts pr diff ${prUrl} | head -1`], {
+        cwd: process.cwd(),
+        env: { ...env, REVIEWONATOR_TEST_LARGE_DIFF: "1" },
+      });
+
+      expect(stdout).toBe("diff --git a/src/payments/retry.ts b/src/payments/retry.ts\n");
+      expect(stderr).toBe("");
+    }, 30_000);
+
+    it("prints the discussion with the state of each inline thread", async () => {
+      const entries = JSON.parse((await cli("pr", "discussion", prUrl)).stdout) as Array<Record<string, unknown>>;
+
+      expect(entries.map((entry) => entry.id)).toEqual(["conversation-10", "review-11", "inline-12"]);
+      expect(entries[1]).toMatchObject({ kind: "review", author: "security-reviewer", state: "CHANGES_REQUESTED" });
+      expect(entries[2]).toEqual({
+        id: "inline-12",
+        kind: "inline",
+        author: "security-reviewer",
+        body: "This retry needs an idempotency key to avoid duplicate charges.",
+        createdAt: "2026-07-14T12:26:00Z",
+        url: `${prUrl}#discussion_r12`,
+        path: "src/payments/retry.ts",
+        line: 8,
+        side: "RIGHT",
+        outdated: false,
+        resolved: true,
+      });
+    });
+
+    it("prints an issue of the pull request's host", async () => {
+      const issue = JSON.parse((await cli("issue", "view", issueUrl)).stdout);
+
+      expect(issue).toEqual({
+        url: issueUrl,
+        number: 7,
+        title: "Payments are charged twice after a provider timeout",
+        body: "A timeout from the provider must not charge the customer again.",
+        state: "open",
+        author: "reporter",
+        comments: [{ author: "maintainer", body: "Confirmed on production.", createdAt: "2026-07-13T09:00:00Z" }],
+      });
+    });
+
+    it("writes nothing on this machine when it only reads", async () => {
+      const { temp, env } = await readEnvironment();
+
+      for (const args of [
+        ["pr", "view", prUrl], ["pr", "diff", prUrl], ["pr", "discussion", prUrl], ["pr", "checks", prUrl],
+        ["pr", "file", prUrl, "src/payments/retry.ts"], ["issue", "view", issueUrl],
+      ]) {
+        await run("bun", ["src/cli.ts", ...args], { cwd: process.cwd(), env });
+      }
+
+      expect(await readdir(temp)).toEqual([]);
+    });
+
+    it("says how to install the GitHub CLI when it is missing", async () => {
+      const { temp, env } = await readEnvironment();
+      const bin = join(temp, "bin");
+      await mkdir(bin);
+      const bun = (await run("which", ["bun"])).stdout.trim();
+      await symlink(bun, join(bin, "bun"));
+
+      await expect(run(join(bin, "bun"), ["src/cli.ts", "pr", "view", prUrl], { cwd: process.cwd(), env: { ...env, PATH: bin } }))
+        .rejects.toMatchObject({ code: 1, stdout: "", stderr: "GitHub CLI is required. Install it from https://cli.github.com/\n" });
+    });
+
+    it("refuses a host it does not support and an action it does not have", async () => {
+      await expect(cli("pr", "view", "https://example.com/acme/widgets/pull/42"))
+        .rejects.toMatchObject({ code: 1, stderr: "Reviewonator does not support example.com. Expected a GitHub pull request or a GitLab merge request URL.\n" });
+      await expect(cli("pr", "merge", prUrl))
+        .rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("reviewonator pr discussion <PR_URL>") });
+    });
+
+    it("lists the read commands in the help text", async () => {
+      const { stdout } = await run("bun", ["src/cli.ts", "--help"], { cwd: process.cwd() });
+
+      expect(stdout).toContain("reviewonator pr view <PR_URL>");
+      expect(stdout).toContain("reviewonator pr diff <PR_URL>");
+      expect(stdout).toContain("reviewonator pr discussion <PR_URL>");
+      expect(stdout).toContain("reviewonator pr checks <PR_URL>");
+      expect(stdout).toContain("reviewonator pr file <PR_URL> <PATH> [--base]");
+      expect(stdout).toContain("reviewonator pr clone <PR_URL> <DIRECTORY>");
+      expect(stdout).toContain("reviewonator issue view <ISSUE_URL>");
     });
   });
 });

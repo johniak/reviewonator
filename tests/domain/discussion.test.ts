@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePullRequestDiscussion } from "../../src/domain/discussion";
+import { describeDiscussion, parsePullRequestDiscussion, type PullRequestDiscussionItem } from "../../src/domain/discussion";
 
 describe("pull request discussion", () => {
   it("normalizes and chronologically combines paginated GitHub discussion sources", () => {
@@ -86,5 +86,66 @@ describe("pull request discussion", () => {
       line: 35,
       side: "RIGHT",
     });
+  });
+});
+
+describe("discussion for the review agent", () => {
+  const inline = (id: number, extra: Partial<PullRequestDiscussionItem> = {}): PullRequestDiscussionItem => ({
+    id: `inline-${id}`,
+    kind: "inline",
+    author: { login: "reviewer", avatarUrl: "https://avatars.example/reviewer" },
+    body: `Comment ${id}`,
+    createdAt: `2026-07-14T12:0${id}:00Z`,
+    url: `https://github.com/acme/widgets/pull/42#discussion_r${id}`,
+    path: "src/example.ts",
+    line: 2,
+    side: "RIGHT",
+    ...extra,
+  });
+
+  it("gives a thread's resolved and outdated state to its first comment and to every reply", () => {
+    const entries = describeDiscussion(
+      [inline(1), inline(2, { replyToId: 1 }), inline(3)],
+      [
+        { rootCommentId: 1, resolved: true, outdated: true },
+        { rootCommentId: 3, resolved: false, outdated: false },
+      ],
+    );
+
+    expect(entries).toEqual([
+      expect.objectContaining({ id: "inline-1", resolved: true, outdated: true }),
+      expect.objectContaining({ id: "inline-2", replyTo: "inline-1", resolved: true, outdated: true }),
+      expect.objectContaining({ id: "inline-3", resolved: false, outdated: false }),
+    ]);
+    expect(entries[0]).not.toHaveProperty("replyTo");
+  });
+
+  it("names the author by login only and leaves comments outside the diff without thread state", () => {
+    const entries = describeDiscussion([
+      {
+        id: "review-11",
+        kind: "review",
+        author: { login: "reviewer", avatarUrl: "https://avatars.example/reviewer" },
+        body: "Please fix this.",
+        createdAt: "2026-07-14T12:25:00Z",
+        url: "https://github.com/acme/widgets/pull/42#pullrequestreview-11",
+        state: "CHANGES_REQUESTED",
+      },
+    ], []);
+
+    expect(entries).toEqual([{
+      id: "review-11",
+      kind: "review",
+      author: "reviewer",
+      body: "Please fix this.",
+      createdAt: "2026-07-14T12:25:00Z",
+      url: "https://github.com/acme/widgets/pull/42#pullrequestreview-11",
+      state: "CHANGES_REQUESTED",
+    }]);
+  });
+
+  it("keeps what the comment itself says about being outdated when its thread is unknown", () => {
+    expect(describeDiscussion([inline(1, { outdated: true })], [])[0]).toMatchObject({ outdated: true });
+    expect(describeDiscussion([inline(1)], [])[0]).not.toHaveProperty("resolved");
   });
 });

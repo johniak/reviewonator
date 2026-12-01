@@ -9,6 +9,7 @@ describe("rr alias skill", () => {
     expect(skill).toContain("Use only when the user invokes /rr or $rr");
     expect(skill).toContain("Read `../reviewonator/SKILL.md`");
     expect(skill).toContain("from the `reviewonator` skill directory");
-    expect(skill).toContain("with the same pull request URL and mode word");
+    expect(skill).toContain("Use only when the user invokes /rr or $rr with a GitHub pull request URL or a GitLab merge request URL;");
+    expect(skill).toContain("with the same pull request or merge request URL and mode word");
   });
 });

@@ -19,8 +19,34 @@ case "$1" in
         esac
         ;;
       diff)
-        cat "$FIXTURE_DIR/pr.patch"
+        if [ "${REVIEWONATOR_TEST_LARGE_DIFF:-}" = "1" ]; then
+          # A few megabytes: more than a pipe holds, so a reader that stops early breaks the pipe.
+          patch="$FIXTURE_DIR/pr.patch"
+          count=0
+          while [ "$count" -lt 400 ]; do
+            cat "$patch" "$patch" "$patch" "$patch" "$patch" "$patch" "$patch" "$patch" "$patch" "$patch"
+            count=$((count + 1))
+          done
+        else
+          cat "$FIXTURE_DIR/pr.patch"
+        fi
         ;;
+      checks)
+        cat "$FIXTURE_DIR/checks.json"
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  repo)
+    # gh repo clone acme/widgets <directory> -- <git clone flags>
+    if [ "$2" != "clone" ] || [ "$3" != "acme/widgets" ] || [ "$5" != "--" ]; then exit 2; fi
+    directory=$4
+    shift 5
+    exec git clone "$@" "$REVIEWONATOR_TEST_REMOTE" "$directory"
+    ;;
+  issue)
+    case " $* " in
+      *" view 7 --repo acme/widgets "*) cat "$FIXTURE_DIR/issue.json" ;;
       *) exit 2 ;;
     esac
     ;;
@@ -35,10 +61,21 @@ case "$1" in
         printf '%s\n' '{"id":99,"html_url":"https://github.com/acme/widgets/pull/42#pullrequestreview-99","state":"CHANGES_REQUESTED"}'
         ;;
       *" graphql "*"viewerViewedState"*) cat "$FIXTURE_DIR/viewed-files.json" ;;
+      *" graphql "*"closingIssuesReferences"*) cat "$FIXTURE_DIR/linked-issues.json" ;;
+      *" graphql "*"reviewThreads"*) cat "$FIXTURE_DIR/review-threads.json" ;;
       *" graphql "*"FileAsViewed"*) printf '%s\n' '{"data":{}}' ;;
       *"/issues/42/comments"*) cat "$FIXTURE_DIR/discussion-comments.json" ;;
       *"/pulls/42/reviews"*) cat "$FIXTURE_DIR/discussion-reviews.json" ;;
       *"/pulls/42/comments"*) cat "$FIXTURE_DIR/discussion-inline.json" ;;
+      *"/compare/base-sha...head-sha"*) printf '%s\n' "merge-base-sha" ;;
+      *"/contents/src/payments/retry.ts?ref="*" --jq "*) printf '%s\n' "file" ;;
+      *"/contents/src/payments?ref="*" --jq "*) printf '%s\n' "directory" ;;
+      *"/contents/"*" --jq "*)
+        printf '%s\n' "gh: Not Found (HTTP 404)" >&2
+        exit 1
+        ;;
+      *"/contents/src/payments/retry.ts?ref=merge-base-sha"*) cat "$FIXTURE_DIR/retry.old.txt" ;;
+      *"/contents/src/payments/retry.ts?ref=head-sha"*) cat "$FIXTURE_DIR/retry.new.txt" ;;
       *"/git/blobs/1111111"*) cat "$FIXTURE_DIR/retry.old.txt" ;;
       *"/git/blobs/2222222"*) cat "$FIXTURE_DIR/retry.new.txt" ;;
       *"/git/blobs/3333333"*) cat "$FIXTURE_DIR/config.old.txt" ;;

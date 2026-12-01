@@ -1,0 +1,2 @@
+{"id":1,"body":"Confirmed on production.","author":{"username":"maintainer","name":"A Maintainer"},"created_at":"2026-07-13T09:00:00Z","system":false}
+{"id":2,"body":"added ~bug label","author":{"username":"maintainer","name":"A Maintainer"},"created_at":"2026-07-13T09:01:00Z","system":true}

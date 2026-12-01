@@ -13,8 +13,14 @@ export type SessionSnapshot = {
   patch: string;
   review: ReviewDocument;
   discussion: PullRequestDiscussionItem[];
+  /** The name people know the host by, such as "GitHub". */
+  host: string;
+  /** What this host cannot do, so the page does not offer it. */
+  unsupported: Array<"viewedFiles">;
   viewedFiles: string[];
   fileUrls: Record<string, string>;
+  /** Where the host shows each commit, by commit id. */
+  commitUrls: Record<string, string>;
   live: boolean;
   version: number;
   agentPending: boolean;

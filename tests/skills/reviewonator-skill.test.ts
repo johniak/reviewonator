@@ -9,24 +9,106 @@ describe("Reviewonator skill", () => {
     expect(skill).toContain("/reviewonator or $reviewonator");
   });
 
-  it("handles Codex sandbox isolation without exposing GitHub credentials", async () => {
+  it("handles Codex sandbox isolation without exposing the host's credentials", async () => {
     const skill = await readFile("skills/reviewonator/SKILL.md", "utf8");
 
     expect(skill.match(/Only in Codex on macOS, never in Claude Code/g)).toHaveLength(3);
-    expect(skill).toContain("sandbox cannot read GitHub CLI credentials from Keychain");
+    expect(skill).toContain("sandbox cannot read the host CLI's credentials from Keychain");
     expect(skill).toContain("retry the check outside the sandbox with escalated permissions");
-    expect(skill).toContain("request escalated execution for authenticated `gh` commands");
-    expect(skill).toContain("Do not introduce `GH_TOKEN` or `GITHUB_TOKEN`");
-    expect(skill).toContain("Reviewonator's child `gh` process");
+    expect(skill).toContain("request escalated execution for the `reviewonator pr` and `reviewonator issue` commands, here and in step 4,");
+    expect(skill).toContain(
+      "Prefer narrowly scoped command prefixes that cannot write to the host, such as `reviewonator pr` and `reviewonator issue`,",
+    );
+    expect(skill).toContain("Do not introduce an access token such as `GH_TOKEN`, `GITHUB_TOKEN`, or `GITLAB_TOKEN` into the agent environment.");
+    expect(skill).toContain("Never run a login or logout command of the host's CLI, and never print, copy, export, or persist a token as a workaround.");
+    expect(skill).toContain("Reviewonator's child host CLI process");
     expect(skill).toContain("execution approval does not authorize publication");
+  });
+
+  it("reads the pull request only through Reviewonator, whatever service hosts it", async () => {
+    const skill = await readFile("skills/reviewonator/SKILL.md", "utf8");
+
+    expect(skill).toContain(
+      "Read the pull request and its issues only through `reviewonator`; it uses the host's command-line tool and the user's existing login for you.",
+    );
+    expect(skill).toContain("Verify prerequisites with `reviewonator --help` and `reviewonator pr view <PR_URL>`.");
+    expect(skill).toContain(
+      "When the host's command-line tool is missing or not logged in, `reviewonator pr view` fails and prints the instruction to give the user.",
+    );
+    expect(skill).toContain("Load the pull request through Reviewonator instead of the host's own CLI or API.");
+    expect(skill).toContain(
+      "`reviewonator pr view <PR_URL>` prints the title, description, author, branches, commits, changed files, and linked issues as JSON.",
+    );
+    expect(skill).toContain(
+      "`reviewonator pr discussion <PR_URL>` prints the conversation comments, submitted reviews, and inline review threads as JSON.",
+    );
+    expect(skill).toContain(
+      "fetch the `headFetchRef` printed by `reviewonator pr view`: it names the ref on the repository's remote that holds the head commit",
+    );
+    expect(skill).toContain(
+      "including the `resolved` and `outdated` state of each inline thread; `replyTo` names the comment a reply answers",
+    );
+    expect(skill).not.toMatch(/`gh[ `]/);
+    expect(skill).not.toContain("glab");
+  });
+
+  it("reviews a GitLab merge request with the same steps and commands as a GitHub pull request", async () => {
+    const skill = await readFile("skills/reviewonator/SKILL.md", "utf8");
+
+    expect(skill).toContain("description: Review a GitHub pull request or a GitLab merge request with Claude Code or Codex");
+    expect(skill).toContain("with a GitHub pull request URL or a GitLab merge request URL, or asks for an interactive PR or MR review in Reviewonator.");
+    expect(skill).toContain("Accept one GitHub pull request URL or one GitLab merge request URL as the argument.");
+    expect(skill).toContain(
+      "A merge request is a pull request in everything below: the commands, the steps, and the review file are the same on every host, and `<PR_URL>` stands for either URL.",
+    );
+    // One workflow for every host: no step is written for GitLab alone.
+    expect(skill.match(/GitLab/g)).toHaveLength(3);
+  });
+
+  it("reports what the host did not do after publishing, and does not publish again", async () => {
+    const skill = await readFile("skills/reviewonator/SKILL.md", "utf8");
+
+    expect(skill).toContain(
+      "When the returned `review` has a `warning`, the host did not do everything the human asked for, such as recording an approval or a change request.",
+    );
+    expect(skill).toContain("Report that warning to the user word for word, and never publish again to make up for it.");
+  });
+
+  it("gets checks, single files, and a clone through Reviewonator too", async () => {
+    const skill = await readFile("skills/reviewonator/SKILL.md", "utf8");
+
+    expect(skill).toContain("`reviewonator pr checks <PR_URL>` prints every CI check with its state as JSON.");
+    expect(skill).toContain(
+      "`reviewonator pr clone <PR_URL> <DIRECTORY>` clones the repository into a directory that does not exist yet, checks out the head of the pull request, and prints the `headOid` and `mergeBaseOid` commits.",
+    );
+    expect(skill).toContain("The clone has the full history, so `git diff`, `git blame`, and `git merge-base` work in it.");
+    expect(skill).toContain("Files kept in Git LFS stay pointer files in the clone.");
+    expect(skill).toContain(
+      "`reviewonator pr file <PR_URL> <PATH>` prints one file as it is at the head, and with `--base` as it was at the merge base.",
+    );
+    expect(skill).toContain("Never modify the user's active working tree during review.");
+  });
+
+  it("goes on without what the host cannot serve instead of reaching for the host's own tools", async () => {
+    const skill = await readFile("skills/reviewonator/SKILL.md", "utf8");
+
+    expect(skill).toContain(
+      "Not every host can serve every command. A command the host cannot serve prints a JSON object with `\"status\": \"unsupported\"` instead of its data and still succeeds.",
+    );
+    expect(skill).toContain(
+      "`reviewonator pr view` names the commands the host never serves in `unsupported`, but any other command can still answer `unsupported` for one pull request.",
+    );
+    expect(skill).toContain(
+      "When a command answers `unsupported`, continue the review without that data and never fall back to the host's own CLI or API.",
+    );
   });
 
   it("inherits repository review expertise and requires adversarial boundary analysis", async () => {
     const skill = await readFile("skills/reviewonator/SKILL.md", "utf8");
 
     expect(skill).toContain(".claude/skills/review/SKILL.md");
-    expect(skill).toContain("gh pr diff <PR_URL> --color never");
-    expect(skill).toContain("Do not use `--patch`");
+    expect(skill).toContain("`reviewonator pr diff <PR_URL>` prints the final combined base-to-head diff.");
+    expect(skill).toContain("Reviewonator validates comment lines against that same diff, so take every line number from it.");
     expect(skill).toContain("read the complete final version of every changed source, test, migration, configuration, and fixture file");
     expect(skill).toContain("Trust boundaries and data flow");
     expect(skill).toContain("trace the payload field by field from source to destination");
@@ -100,7 +182,9 @@ describe("Reviewonator skill", () => {
 
     expect(skill).toContain("Start `reviewonator <PR_URL> --review-file <JSON_PATH> --live` as a persistent background process");
     expect(skill).toContain("do not dump the verdict, findings, or a second review summary into chat");
-    expect(skill).toContain("Never publish with `gh pr review` or `gh api` from the skill");
+    expect(skill).toContain(
+      "Never publish, comment, approve, or request changes on the pull request yourself, neither with the host's CLI nor through its API.",
+    );
     expect(skill).toContain("requires explicit user confirmation in its UI");
   });
 
@@ -145,7 +229,7 @@ describe("Reviewonator skill", () => {
     expect(skill).toContain("keep the thread open so the user can reply again");
     expect(skill).toContain("Threads named by `dismissedThreads`");
     expect(skill).toContain("only the user may dismiss their discussion");
-    expect(skill).toContain("must never be copied into the GitHub review");
+    expect(skill).toContain("must never be copied into the published review");
   });
 
   it("keeps one live browser session through repeated wait and respond rounds", async () => {
@@ -193,7 +277,8 @@ describe("Reviewonator skill", () => {
     const skill = await readFile("skills/reviewonator/SKILL.md", "utf8");
     const schema = await readFile("skills/reviewonator/references/review-schema.md", "utf8");
 
-    expect(skill).toContain("gh pr view <PR_URL> --json closingIssuesReferences");
+    expect(skill).toContain("the `linkedIssues` printed by `reviewonator pr view`");
+    expect(skill).toContain("Read an issue on the pull request's host with `reviewonator issue view <ISSUE_URL>`");
     expect(skill).toContain("ticket keys such as `ABC-123`");
     expect(skill).toContain("plus its title, URL, and `author` (the person who created the ticket) when known");
     expect(skill).toContain("If you cannot read the ticket itself, treat the PR as having no ticket");
@@ -207,7 +292,7 @@ describe("Reviewonator skill", () => {
     expect(skill).toContain("instead of translating these word for word");
     expect(skill).toContain("`briefing.text`, and agent-authored private message");
     expect(schema).toContain('"briefing": {');
-    expect(schema).toContain("`briefing` is a private note for the reviewer and is never published to GitHub");
+    expect(schema).toContain("`briefing` is a private note for the reviewer and is never published.");
   });
 
   it("never requires or invents a review summary", async () => {

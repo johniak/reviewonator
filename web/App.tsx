@@ -15,6 +15,7 @@ import {
   Radio,
   Settings,
   TimerOff,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -35,6 +36,7 @@ import { UpdateNoticeToast } from "./components/UpdateNotice";
 import { userThreadCardId } from "./components/UserCommentThread";
 import markDark from "./brand/mark-dark.png";
 import markLight from "./brand/mark-light.png";
+import { HostProvider, hostTerms, useHost, type HostTerms } from "./host";
 import { usePreference } from "./preferences";
 import { maximumCollapsedBriefings } from "../src/domain/preferences";
 import { ThemeSwitcher, usePalette, useTheme } from "./theme";
@@ -47,8 +49,15 @@ import type {
 
 type Completion =
   | { type: "revision" }
-  | { type: "published"; url: string; event: ReviewEvent }
+  | { type: "published"; url: string; event: ReviewEvent; warning?: string }
   | { type: "cancelled" };
+
+// What a host says it recorded. That can be less than what was asked for, such as a comment instead of an approval.
+const recordedEvents: Record<string, ReviewEvent> = {
+  APPROVED: "APPROVE",
+  CHANGES_REQUESTED: "REQUEST_CHANGES",
+  COMMENTED: "COMMENT",
+};
 
 export function App() {
   const [session, setSession] = useState<SessionSnapshot | null>(null);
@@ -293,13 +302,14 @@ export function App() {
 
   if (loadingError) return <LoadFailure message={loadingError} />;
   if (!session) return <LoadingScreen />;
-  if (completion) return <CompletionScreen completion={completion} />;
+  const host = hostTerms(session.host);
+  if (completion) return <HostProvider value={host}><CompletionScreen completion={completion} /></HostProvider>;
 
   const { pullRequest, review } = session;
   const generalComments = comments.filter((comment) => comment.type === "general");
-  const commitBaseUrl = pullRequest.url.replace(/\/pull\/\d+\/?$/, "/commit/");
   const publishBody = buildPublishBody(review.summary, selectedComments);
 
+  const canMarkViewed = !session.unsupported.includes("viewedFiles");
   const viewedCount = pullRequest.files.filter((file) => viewedPaths.has(file.path)).length;
 
   function setBriefingCollapsed(collapsed: boolean) {
@@ -314,7 +324,7 @@ export function App() {
       await api.setFileViewed(path, viewed);
     } catch (error) {
       setViewedPaths((current) => withPath(current, path, !viewed));
-      setActionError(error instanceof Error ? error.message : "Could not update the viewed state on GitHub.");
+      setActionError(error instanceof Error ? error.message : `Could not update the viewed state on ${host.name}.`);
     }
   }
 
@@ -482,7 +492,12 @@ export function App() {
         body: input.body,
         selectedCommentIds: selectedComments.map((comment) => comment.id),
       });
-      setCompletion({ type: "published", url: result.review.url, event: input.event });
+      setCompletion({
+        type: "published",
+        url: result.review.url,
+        event: recordedEvents[result.review.state] ?? input.event,
+        ...(result.review.warning ? { warning: result.review.warning } : {}),
+      });
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Could not publish the review.");
     } finally {
@@ -537,7 +552,7 @@ export function App() {
     setPendingThreadId(draft.id);
   }
 
-  return (
+  const page = (
     <div className="app-shell">
       <header className="app-header">
         <div className="brand-lockup">
@@ -547,9 +562,9 @@ export function App() {
         <div className="pr-heading">
           <span>#{pullRequest.number}</span>
           <h1>{pullRequest.title}</h1>
-          <a href={pullRequest.url} target="_blank" rel="noreferrer" aria-label="View pull request on GitHub">
+          <a href={pullRequest.url} target="_blank" rel="noreferrer" aria-label={`View ${host.request} on ${host.name}`}>
             <GitPullRequest size={16} />
-            View PR on GitHub
+            View {host.abbreviation} on {host.name}
             <ExternalLink size={13} />
           </a>
         </div>
@@ -575,7 +590,7 @@ export function App() {
         <aside className="navigation-panel">
           <div className="panel-section-heading">
             <span><FileDiff size={15} /> Files changed</span>
-            <strong>{viewedCount} / {pullRequest.changedFiles} viewed</strong>
+            <strong>{canMarkViewed ? `${viewedCount} / ${pullRequest.changedFiles} viewed` : pullRequest.changedFiles}</strong>
           </div>
           <nav className="file-list" aria-label="Changed files">
             {pullRequest.files.map((file) => {
@@ -632,7 +647,7 @@ export function App() {
           </div>
           <div className="commit-list">
             {pullRequest.commits.map((commit) => (
-              <a key={commit.oid} href={`${commitBaseUrl}${commit.oid}`} target="_blank" rel="noreferrer">
+              <a key={commit.oid} href={session.commitUrls[commit.oid]} target="_blank" rel="noreferrer">
                 <CircleDot size={13} />
                 <span><strong>{commit.messageHeadline}</strong><small>{commit.oid.slice(0, 7)}</small></span>
                 <ExternalLink size={12} />
@@ -668,7 +683,7 @@ export function App() {
             theme={resolvedTheme}
             loadFileContext={api.loadFileContext}
             viewedPaths={viewedPaths}
-            onViewedChange={setFileViewed}
+            onViewedChange={canMarkViewed ? setFileViewed : undefined}
             drafts={Object.values(lineCommentDrafts)}
             onCreateDraft={createLineCommentDraft}
             onChangeDraft={changeLineCommentDraft}
@@ -698,7 +713,7 @@ export function App() {
               className={panelTab === "discussion" ? "active" : ""}
               onClick={() => setPanelTab("discussion")}
             >
-              PR discussion <span>{session.discussion.length}</span>
+              {host.abbreviation} discussion <span>{session.discussion.length}</span>
             </button>
           </div>
 
@@ -805,6 +820,7 @@ export function App() {
       {updateNotice && <UpdateNoticeToast notice={updateNotice} onDismiss={dismissUpdateNotice} />}
     </div>
   );
+  return <HostProvider value={host}>{page}</HostProvider>;
 }
 
 export function buildPublishBody(summary: string, selectedComments: SessionSnapshot["review"]["comments"]): string {
@@ -863,7 +879,7 @@ function capitalize(value: string): string {
 }
 
 function LoadingScreen() {
-  return <div className="centered-screen"><LoaderCircle className="spin" /><h1>Loading pull request…</h1></div>;
+  return <div className="centered-screen"><LoaderCircle className="spin" /><h1>Loading the review…</h1></div>;
 }
 
 function LoadFailure({ message }: { message: string }) {
@@ -881,9 +897,12 @@ export function CompletionScreen({
   autoCloseSeconds?: number;
   onAutoClose?: () => void;
 }) {
-  const content = getCompletionContent(completion);
+  const host = useHost();
+  const content = getCompletionContent(completion, host);
+  // A warning says what the host did not do. The tab stays open until the user has read it.
+  const warning = completion.type === "published" ? completion.warning : undefined;
   const [remainingSeconds, setRemainingSeconds] = useState(autoCloseSeconds);
-  const [autoCloseCancelled, setAutoCloseCancelled] = useState(false);
+  const [autoCloseCancelled, setAutoCloseCancelled] = useState(Boolean(warning));
   const [closeAttempted, setCloseAttempted] = useState(false);
 
   useEffect(() => {
@@ -908,12 +927,18 @@ export function CompletionScreen({
       <div className={`completion-icon ${content.className}`}>{content.icon}</div>
       <h1>{content.title}</h1>
       <p>{content.body}</p>
+      {warning && (
+        <p className="completion-warning" role="alert">
+          <TriangleAlert aria-hidden="true" size={16} />
+          <span>{warning}</span>
+        </p>
+      )}
       {completion.type === "published" && (
         <a className="primary-button" href={completion.url} target="_blank" rel="noreferrer">
-          View review on GitHub <ExternalLink size={15} />
+          View review on {host.name} <ExternalLink size={15} />
         </a>
       )}
-      <div className="auto-close-panel" aria-live="polite">
+      {!warning && <div className="auto-close-panel" aria-live="polite">
         <small>
           {autoCloseCancelled
             ? "Automatic closing cancelled."
@@ -926,12 +951,12 @@ export function CompletionScreen({
             <TimerOff size={14} /> Keep tab open
           </button>
         )}
-      </div>
+      </div>}
     </div>
   );
 }
 
-function getCompletionContent(completion: Completion) {
+function getCompletionContent(completion: Completion, host: HostTerms) {
   if (completion.type === "revision") {
     return {
       title: "Revision requested",
@@ -943,15 +968,15 @@ function getCompletionContent(completion: Completion) {
   if (completion.type === "cancelled") {
     return {
       title: "Review cancelled",
-      body: "Nothing was published to GitHub.",
+      body: `Nothing was published to ${host.name}.`,
       className: "completion-cancelled",
       icon: <CircleX />,
     };
   }
   if (completion.event === "APPROVE") {
     return {
-      title: "Pull request approved",
-      body: "Your approval is now on GitHub.",
+      title: `${capitalize(host.request)} approved`,
+      body: `Your approval is now on ${host.name}.`,
       className: "completion-approved",
       icon: <CheckCircle2 />,
     };
@@ -959,14 +984,14 @@ function getCompletionContent(completion: Completion) {
   if (completion.event === "REQUEST_CHANGES") {
     return {
       title: "Changes requested",
-      body: "Your change request is now on GitHub.",
+      body: `Your change request is now on ${host.name}.`,
       className: "completion-changes-requested",
       icon: <OctagonAlert />,
     };
   }
   return {
     title: "Review comment published",
-    body: "Your review comment is now on GitHub.",
+    body: `Your review comment is now on ${host.name}.`,
     className: "completion-commented",
     icon: <MessageSquareText />,
   };

@@ -4,17 +4,20 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PullRequest } from "../../src/domain/pull-request";
 import type { PublishRequest, ReviewComment } from "../../src/domain/review";
-import type { GitHubGateway, LoadedPullRequest, PublishedReview } from "../../src/github/client";
+import type { LoadedPullRequest, PublishedReview, ReviewHost } from "../../src/host/review-host";
 import { createApp } from "../../src/server/app";
 import { FilePreferenceStore } from "../../src/server/preferences";
 import { ReviewSession } from "../../src/server/session";
 import { discussion, patch, pullRequest, review } from "../fixtures";
 
-class AppGitHub implements GitHubGateway {
+class AppGitHub implements ReviewHost {
+  readonly name: string = "GitHub";
   async verifyPrerequisites() {}
   async loadPullRequest(): Promise<LoadedPullRequest> { return { pullRequest, patch, discussion, viewedFiles: [] }; }
   async setFileViewed() {}
   async getHeadSha() { return pullRequest.headRefOid; }
+  fileUrl(_pr: PullRequest, path: string) { return `https://github.com/acme/widgets/blob/head-sha/${path}`; }
+  commitUrl(_pr: PullRequest, oid: string) { return `https://github.com/acme/widgets/commit/${oid}`; }
   async loadFileContext() { return { oldContent: "old file", newContent: "new file" }; }
   async publishReview(_pr: PullRequest, _request: PublishRequest, _comments: ReviewComment[]): Promise<PublishedReview> {
     return { id: 1, url: "https://github.com/acme/widgets/pull/42#review-1", state: "APPROVED" };
@@ -96,6 +99,20 @@ describe("Reviewonator HTTP API", () => {
     expect((await response.json()).review.comments).toHaveLength(2);
     expect((await (await app.request("/api/session", { headers: { authorization: "Bearer secret" } })).json()).discussion)
       .toHaveLength(3);
+  });
+
+  it("answers unsupported when the host cannot mark files as viewed", async () => {
+    const host: ReviewHost = Object.assign(new AppGitHub(), { name: "Tiny Git", setFileViewed: undefined });
+    const session = new ReviewSession(pullRequest, patch, review, host, discussion);
+    const app = createApp({ html: "<html>Reviewonator</html>", favicon: "<svg>R</svg>", token: "secret", session });
+
+    const response = await app.request("/api/viewed-files", authenticated({ path: "src/example.ts", viewed: true }));
+
+    expect(response.status).toBe(501);
+    expect(await response.json()).toEqual({
+      status: "unsupported",
+      error: "Tiny Git does not support marking files as viewed.",
+    });
   });
 
   it("marks a file as viewed and returns the updated list", async () => {

@@ -22,7 +22,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FileContext } from "../../src/github/client";
+import type { FileContext } from "../../src/host/review-host";
+import { useHost } from "../host";
 import type {
   CommentActions,
   LineCommentDraft,
@@ -51,7 +52,8 @@ type Props = CommentActions & LineCommentDraftActions & UserThreadActions & {
   theme?: "light" | "dark";
   loadFileContext: (path: string) => Promise<FileContext>;
   viewedPaths: ReadonlySet<string>;
-  onViewedChange: (path: string, viewed: boolean) => void;
+  /** Absent when the host has no "viewed" flag; the file then has no Viewed checkbox. */
+  onViewedChange?: (path: string, viewed: boolean) => void;
 };
 
 export function DiffPanel({
@@ -272,7 +274,7 @@ function FileDiffCard({
   file: FileDiffMetadata;
   fileUrl: string | undefined;
   viewed: boolean;
-  onViewedChange: (path: string, viewed: boolean) => void;
+  onViewedChange?: (path: string, viewed: boolean) => void;
   annotations: DiffLineAnnotation<LineAnnotationContent>[];
   reviewerLanguage: string;
   focusedCommentId: string | null;
@@ -283,6 +285,7 @@ function FileDiffCard({
   theme: "light" | "dark";
   loadFileContext: (path: string) => Promise<FileContext>;
 } & Pick<LineCommentDraftActions, "onCreateDraft" | "onChangeDraft" | "onRemoveDraft" | "onSendDraft" | "onAddComment">) {
+  const host = useHost();
   const containerRef = useRef<HTMLElement>(null);
   const [shouldLoad, setShouldLoad] = useState(false);
   const [context, setContext] = useState<FileContext | null>(null);
@@ -355,17 +358,19 @@ function FileDiffCard({
           )}
           {!collapsed && contextError && <span className="context-status context-error" title={contextError}>Context unavailable</span>}
           <a className="secondary-button" href={fileUrl} target="_blank" rel="noreferrer">
-            View full file on GitHub
+            View full file on {host.name}
             <ExternalLink aria-hidden="true" size={15} />
           </a>
-          <label className="viewed-toggle">
-            <input
-              type="checkbox"
-              checked={viewed}
-              onChange={(event) => onViewedChange(file.name, event.target.checked)}
-            />
-            Viewed
-          </label>
+          {onViewedChange && (
+            <label className="viewed-toggle">
+              <input
+                type="checkbox"
+                checked={viewed}
+                onChange={(event) => onViewedChange(file.name, event.target.checked)}
+              />
+              Viewed
+            </label>
+          )}
         </div>
       </div>
       {!collapsed && <div className="diff-surface">

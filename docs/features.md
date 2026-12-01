@@ -95,6 +95,18 @@ Publication requires a separate confirmation checkbox. Closing the dialog or can
 
 ![Final Reviewonator publication confirmation](assets/reviewonator-overview.png)
 
+## Review a GitLab merge request the same way
+
+Give the skill a GitLab merge request URL and the same workspace opens, with GitLab's words in place of GitHub's: the header links to the merge request, the tab is **MR discussion**, and the note is **About this MR**. Reviewonator reads and publishes through the GitLab CLI, `glab`, and your login there.
+
+GitLab works differently in a few places, and the workspace follows it:
+
+- There are no **Viewed** checkboxes, because GitLab has no such flag for Reviewonator to read or set.
+- Publishing needs GitLab 19.2 or newer. The selected comments are saved as your draft comments and published with the summary as one review. Reviewonator refuses to publish while you have other unpublished draft comments on the merge request, because GitLab would publish them too.
+- **Approve** publishes the review and then approves the commit you reviewed. **Request changes** sets your review state, which GitLab records only for someone who may approve the merge request.
+- When GitLab does less than you asked for, the final screen says exactly what happened and stays open instead of closing by itself.
+- Review text never runs a GitLab quick action. A line that starts with a command such as `/approve` is published as plain text.
+
 ## Use the same workflow with Claude Code or Codex
 
 `reviewonator setup` can target Claude Code, Codex, or both. It also configures the language used for public comments, the separate language used for private reviewer notes, both English by default, and the default review mode, full or early. `reviewonator update` keeps these choices, asks once for the review mode when none is saved yet, and refreshes the installed skills. The review schema and human confirmation flow remain the same across supported agents.

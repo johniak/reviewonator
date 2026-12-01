@@ -1,5 +1,6 @@
 import { parsePatchFiles } from "@pierre/diffs";
 import { z } from "zod";
+import { isMergeRequestUrl } from "./merge-request";
 
 export const severities = ["security", "bug", "warning", "suggestion", "nit"] as const;
 export const reviewEvents = ["COMMENT", "APPROVE", "REQUEST_CHANGES"] as const;
@@ -131,8 +132,8 @@ export const userCommentThreadSchema = z.object({
 
 export const reviewDocumentSchema = z.object({
   version: z.literal(2),
-  prUrl: z.url().refine((value) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+\/?$/.test(value), {
-    message: "Expected a GitHub pull request URL.",
+  prUrl: z.url().refine((value) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+\/?$/.test(value) || isMergeRequestUrl(value), {
+    message: "Expected a GitHub pull request or GitLab merge request URL.",
   }),
   languages: z.object({
     comments: languageSchema,

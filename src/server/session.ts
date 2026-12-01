@@ -1,6 +1,6 @@
 import { parsePatchFiles } from "@pierre/diffs";
 import { z } from "zod";
-import { buildFileUrl, type PullRequest } from "../domain/pull-request";
+import type { PullRequest } from "../domain/pull-request";
 import type { PullRequestDiscussionItem } from "../domain/discussion";
 import {
   commentEditSchema,
@@ -15,7 +15,14 @@ import {
   type ReviewDocument,
   type RevisionRequest,
 } from "../domain/review";
-import type { FileContext, FileRevision, GitHubGateway, PublishedReview } from "../github/client";
+import {
+  StalePullRequestError,
+  UnsupportedByHostError,
+  type FileContext,
+  type FileRevision,
+  type PublishedReview,
+  type ReviewHost,
+} from "../host/review-host";
 import { isUserOwned, mergeAgentComments, reconcileAgentInput } from "./user-owned-comments";
 
 export type SessionResult =
@@ -37,7 +44,7 @@ export type AgentWaitResult =
 
 const viewedFileRequestSchema = z.object({ path: z.string().min(1), viewed: z.boolean() });
 
-export class StalePullRequestError extends Error {}
+export { StalePullRequestError };
 export class ClosedSessionError extends Error {}
 /** A user comment change the session refuses; the message is meant for the user. */
 export class CommentChangeError extends Error {}
@@ -73,7 +80,7 @@ export class ReviewSession {
     readonly pullRequest: PullRequest,
     readonly patch: string,
     review: ReviewDocument,
-    private readonly github: GitHubGateway,
+    private readonly host: ReviewHost,
     readonly discussion: PullRequestDiscussionItem[] = [],
     readonly live = false,
     viewedFiles: string[] = [],
@@ -118,9 +125,15 @@ export class ReviewSession {
       reviewing: this.reviewing,
       agentPending: !this.reviewing && Boolean(this.activeAgentRequest || this.pendingAgentRequests.length),
       discussion: this.discussion,
+      host: this.host.name,
+      /** What this host cannot do, so the page does not offer it. */
+      unsupported: this.host.setFileViewed ? [] : ["viewedFiles" as const],
       viewedFiles: [...this.viewedFiles],
       fileUrls: Object.fromEntries(
-        this.pullRequest.files.map((file) => [file.path, buildFileUrl(this.pullRequest, file.path)]),
+        this.pullRequest.files.map((file) => [file.path, this.host.fileUrl(this.pullRequest, file.path)]),
+      ),
+      commitUrls: Object.fromEntries(
+        this.pullRequest.commits.map((commit) => [commit.oid, this.host.commitUrl(this.pullRequest, commit.oid)]),
       ),
     };
   }
@@ -351,7 +364,7 @@ export class ReviewSession {
     }
     const cached = this.fileContextCache.get(path);
     if (cached) return cached;
-    const request = this.github.loadFileContext(this.pullRequest, revision);
+    const request = this.host.loadFileContext(this.pullRequest, revision);
     this.fileContextCache.set(path, request);
     request.catch(() => this.fileContextCache.delete(path));
     return request;
@@ -363,7 +376,10 @@ export class ReviewSession {
     if (!this.fileRevisions.has(path)) {
       throw new Error(`File is not part of this pull request: ${path}`);
     }
-    await this.github.setFileViewed(this.pullRequest, path, viewed);
+    if (!this.host.setFileViewed) {
+      throw new UnsupportedByHostError(this.host.name, `${this.host.name} does not support marking files as viewed.`);
+    }
+    await this.host.setFileViewed(this.pullRequest, path, viewed);
     if (viewed) this.viewedFiles.add(path);
     else this.viewedFiles.delete(path);
     return [...this.viewedFiles];
@@ -385,13 +401,13 @@ export class ReviewSession {
 
     this.state = "publishing";
     try {
-      const currentHead = await this.github.getHeadSha(this.pullRequest.url);
+      const currentHead = await this.host.getHeadSha(this.pullRequest.url);
       if (currentHead !== this.pullRequest.headRefOid) {
         throw new StalePullRequestError(
-          "The pull request changed after the review was generated. Run Reviewonator again before publishing.",
+          "New commits were pushed after the review was generated. Run Reviewonator again before publishing.",
         );
       }
-      const published = await this.github.publishReview(
+      const published = await this.host.publishReview(
         this.pullRequest,
         { ...request, selectedCommentIds: selectedIds },
         selectedComments,

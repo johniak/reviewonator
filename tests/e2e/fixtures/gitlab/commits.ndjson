@@ -1,0 +1,2 @@
+{"id":"head-sha","title":"Add the retry delay to the configuration","committed_date":"2026-07-14T12:15:00Z","author_name":"A Colleague","author_email":"colleague@example.com"}
+{"id":"first-sha","title":"Retry the charge after a timeout","committed_date":"2026-07-14T12:00:00Z","author_name":"The Octocat","author_email":"octocat@example.com"}

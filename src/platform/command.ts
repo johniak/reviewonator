@@ -4,11 +4,26 @@ export type CommandResult = {
   exitCode: number;
 };
 
-/** `signal` kills the command; `inheritOutput` connects it to the terminal, input included, and returns empty output. */
-export type RunOptions = { signal?: AbortSignal; inheritOutput?: boolean };
+/**
+ * `signal` kills the command; `inheritOutput` connects it to the terminal, input included, and returns empty output;
+ * `env` changes the environment the command inherits: a string sets a variable, `undefined` takes it away;
+ * `cwd` is the directory the command starts in, instead of this process's own.
+ */
+export type RunOptions = {
+  signal?: AbortSignal;
+  inheritOutput?: boolean;
+  env?: Record<string, string | undefined>;
+  cwd?: string;
+};
 
 export interface CommandRunner {
   run(command: string, args: string[], input?: string, options?: RunOptions): Promise<CommandResult>;
+}
+
+function changedEnvironment(changes: Record<string, string | undefined>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries({ ...Bun.env, ...changes }).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  );
 }
 
 export class BunCommandRunner implements CommandRunner {
@@ -19,6 +34,8 @@ export class BunCommandRunner implements CommandRunner {
       stdout: output,
       stderr: output,
       signal: options.signal,
+      ...(options.env ? { env: changedEnvironment(options.env) } : {}),
+      ...(options.cwd ? { cwd: options.cwd } : {}),
     });
     const [stdout, stderr, exitCode] = await Promise.all([
       process.stdout ? new Response(process.stdout).text() : "",
