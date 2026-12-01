@@ -16,7 +16,7 @@ export function renderFormula(input: { version: string; checksums: Record<Platfo
       sha256 "${checksums[platform]}"`;
 
   return `class Reviewonator < Formula
-  desc "Local human-in-the-loop interface for AI-generated GitHub pull request reviews"
+  desc "Local human-in-the-loop interface for AI code reviews on GitHub and GitLab"
   homepage "https://github.com/johniak/reviewonator"
   version "${version}"
   license "MIT"

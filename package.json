@@ -1,7 +1,7 @@
 {
   "name": "reviewonator",
   "version": "0.14.1",
-  "description": "A local human-in-the-loop interface for AI-generated GitHub pull request reviews.",
+  "description": "A local human-in-the-loop interface for AI-generated reviews of GitHub pull requests and GitLab merge requests.",
   "private": true,
   "license": "MIT",
   "author": "Jan Romaniak",
@@ -19,7 +19,9 @@
     "codex",
     "code-review",
     "github",
-    "pull-request"
+    "gitlab",
+    "pull-request",
+    "merge-request"
   ],
   "packageManager": "bun@1.3.13",
   "type": "module",

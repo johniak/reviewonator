@@ -1,4 +1,4 @@
 interface:
   display_name: "Reviewonator"
-  short_description: "Review GitHub pull requests visually"
-  default_prompt: "Use $reviewonator to review this GitHub pull request."
+  short_description: "Review GitHub PRs and GitLab MRs visually"
+  default_prompt: "Use $reviewonator to review this pull request or merge request."
