@@ -91,9 +91,11 @@ case "$1" in
         ;;
       "POST $MERGE_REQUEST/draft_notes")
         need_state
-        # grep reports "no match" as a failure, which must not stop this script.
-        count=$(ls "$STATE/drafts" "$STATE/published" | grep -c '\.json$' || true)
-        id=$((700 + count))
+        # Comments are saved several at a time, so two of these may run at once. Making a directory succeeds
+        # only for one of them, so no two drafts get the same id.
+        mkdir -p "$STATE/ids"
+        id=700
+        until mkdir "$STATE/ids/$id" 2>/dev/null; do id=$((id + 1)); done
         cat > "$STATE/drafts/$id.json"
         printf '{"id":%s,"line_code":"fixture_%s"}\n' "$id" "$id"
         ;;

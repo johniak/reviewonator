@@ -106,8 +106,18 @@ const latestNoteSchema = z.object({
   author: z.object({ username: z.string() }),
 });
 
+/**
+ * glab reports each command it ran to GitLab and waits for that request, about half a second on top of every one
+ * of the dozens of commands of a review. Reviewonator's commands are not the user's own, so they go unreported.
+ */
+const withoutUsageReports = { GLAB_SEND_TELEMETRY: "0" };
+
 // The variables glab takes a credential from. They belong to the whole process, not to one server.
 const credentialVariables = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN", "CI_JOB_TOKEN"];
+
+// How many comments are saved as drafts at the same time. GitLab takes them side by side, and a small number
+// does not press on a server's rate limits.
+const draftsSavedAtOnce = 4;
 
 // The first GitLab whose API publishes a review with a summary and a change request in one call.
 const firstVersionWithReviews = [19, 2] as const;
@@ -208,44 +218,45 @@ export class GitLabClient implements ReviewHost, HostReader {
     const endpoint = mergeRequestEndpoint(target);
     const refs = readDiffRefs(pr);
 
-    await this.assertReviewsCanBePublished();
-    const mergeRequest = await this.loadMergeRequest(target);
+    // The checks write nothing, so they all start at once: each is a glab command to wait for. Their answers are
+    // read in this order, so the same refusal comes first as if they ran one after another.
+    const supported = this.assertReviewsCanBePublished();
+    const current = this.loadMergeRequest(target);
+    const approvalState = request.event === "APPROVE"
+      ? this.api(`${endpoint}/approvals`, "Could not check whether you may approve.")
+        .then((output) => approvalStateSchema.parse(JSON.parse(output)))
+      : undefined;
+    // What is on the merge request now, to tell afterwards what this review added.
+    const latestNotes = this.loadLatestNotes(endpoint);
+    const earlierDrafts = this.loadDraftIds(endpoint);
+    const currentPatch = this.loadPatch(pr.url);
+    await Promise.allSettled([supported, current, approvalState, latestNotes, earlierDrafts, currentPatch]);
+
+    await supported;
+    const mergeRequest = await current;
     if (!sameRefs(mergeRequest.diff_refs, refs)) {
       throw new StalePullRequestError(
         "The merge request changed after the review was generated. Run Reviewonator again before publishing.",
       );
     }
-    const approval = request.event === "APPROVE"
-      ? approvalStateSchema.parse(JSON.parse(await this.api(`${endpoint}/approvals`, "Could not check whether you may approve.")))
-      : undefined;
+    const approval = await approvalState;
     if (approval && !approval.user_has_approved && !approval.user_can_approve) {
       throw new Error("GitLab does not let you approve this merge request. Publish the review as a comment instead.");
     }
-    // What is on the merge request now, to tell afterwards what this review added.
     // The newest by time need not have the highest id: GitLab dates a summary back to the start of its review.
-    const lastNoteId = Math.max(0, ...(await this.loadLatestNotes(endpoint)).map((note) => note.id));
-    const earlier = await this.loadDraftIds(endpoint);
+    const lastNoteId = Math.max(0, ...(await latestNotes).map((note) => note.id));
+    const earlier = await earlierDrafts;
     if (earlier.length > 0) throw new Error(describeOtherDrafts(earlier.length));
-    const patch = await this.loadPatch(pr.url);
+    const patch = await currentPatch;
     const drafts = comments.filter((comment) => comment.type === "line").map((comment) => ({
       location: `${comment.path}:${comment.line}`,
       body: { note: neutralizeQuickActions(comment.body), position: toPosition(patch, refs, comment) },
     }));
 
-    const created: number[] = [];
-    for (const draft of drafts) {
-      const result = await this.write(`${endpoint}/draft_notes`, "POST", draft.body);
-      const saved = result.exitCode === 0 ? draftNoteSchema.safeParse(parseJson(result.stdout)) : undefined;
-      if (!saved?.success) {
-        const left = await this.deleteDrafts(endpoint, created);
-        throw new Error(`GitLab rejected the comment on ${draft.location}. ${describeFailure(result)}${describeLeftDrafts(left)}`);
-      }
-      created.push(saved.data.id);
-      if (!saved.data.line_code) {
-        // Such a draft fails only when it is published, after the other comments went out. So it ends here.
-        const left = await this.deleteDrafts(endpoint, created);
-        throw new Error(`GitLab could not place the comment on ${draft.location} in the diff of the merge request.${describeLeftDrafts(left)}`);
-      }
+    const { created, refusal } = await this.saveDrafts(endpoint, drafts);
+    if (refusal) {
+      const left = await this.deleteDrafts(endpoint, created);
+      throw new Error(`${refusal}${describeLeftDrafts(left)}`);
     }
     // GitLab publishes every draft the user has, so one written in GitLab in the meantime would go out too.
     const pending = await this.loadDraftIds(endpoint).catch(() => undefined);
@@ -475,6 +486,40 @@ export class GitLabClient implements ReviewHost, HostReader {
     }
   }
 
+  /**
+   * Saves the comments as drafts, a few at a time, because each is a glab command to wait for. It never throws:
+   * once GitLab refuses a comment no further one starts, and the answer comes only when every comment that was on
+   * its way has arrived. A draft that arrived after the others were removed would stay in GitLab and go out with
+   * the user's next review. Of several refusals, the one first in the review is named.
+   */
+  private async saveDrafts(
+    endpoint: string,
+    drafts: Array<{ location: string; body: unknown }>,
+  ): Promise<{ created: number[]; refusal?: string }> {
+    const created: number[] = [];
+    const refusals: string[] = [];
+    let next = 0;
+    const saveNext = async (): Promise<void> => {
+      while (refusals.length === 0 && next < drafts.length) {
+        const index = next++;
+        const draft = drafts[index];
+        const result = await this.write(`${endpoint}/draft_notes`, "POST", draft.body);
+        const saved = result.exitCode === 0 ? draftNoteSchema.safeParse(parseJson(result.stdout)) : undefined;
+        if (!saved?.success) {
+          refusals[index] = `GitLab rejected the comment on ${draft.location}. ${describeFailure(result)}`;
+          continue;
+        }
+        created.push(saved.data.id);
+        // Such a draft fails only when it is published, after the other comments went out. So it ends here.
+        if (!saved.data.line_code) {
+          refusals[index] = `GitLab could not place the comment on ${draft.location} in the diff of the merge request.`;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(draftsSavedAtOnce, drafts.length) }, saveNext));
+    return { created, refusal: refusals.find((refusal) => refusal !== undefined) };
+  }
+
   /** The user's own draft comments on the merge request. GitLab shows nobody else's. */
   private async loadDraftIds(endpoint: string): Promise<number[]> {
     const drafts = await this.pages(`${endpoint}/draft_notes?per_page=100`, draftNoteSchema, "Could not load your draft comments.");
@@ -511,8 +556,10 @@ export class GitLabClient implements ReviewHost, HostReader {
    * reviewer where only one is allowed, still gets the system note of a change request.
    */
   private async changeRequestWasRecorded(endpoint: string, lastNoteId: number): Promise<boolean> {
-    const username = await this.loadOwnUsername();
-    const reviewers = await this.pages(`${endpoint}/reviewers?per_page=100`, reviewerSchema, "Could not load the reviewers.");
+    const [username, reviewers] = await Promise.all([
+      this.loadOwnUsername(),
+      this.pages(`${endpoint}/reviewers?per_page=100`, reviewerSchema, "Could not load the reviewers."),
+    ]);
     const own = reviewers.find((reviewer) => reviewer.user.username === username);
     if (own) return own.state === "requested_changes";
     return (await this.loadLatestNotes(endpoint)).some((note) =>
@@ -599,8 +646,8 @@ export class GitLabClient implements ReviewHost, HostReader {
   }
 
   private glab(args: string[], input?: string, options: RunOptions = {}): Promise<CommandResult> {
-    const env = { ...this.hiddenCredentials, ...options.env };
-    return this.runner.run("glab", args, input, Object.keys(env).length > 0 ? { ...options, env } : options).catch((error: unknown) => {
+    const env = { ...withoutUsageReports, ...this.hiddenCredentials, ...options.env };
+    return this.runner.run("glab", args, input, { ...options, env }).catch((error: unknown) => {
       if (isMissingExecutable(error)) {
         throw new Error("GitLab CLI (glab) is required. Install it from https://gitlab.com/gitlab-org/cli#installation");
       }

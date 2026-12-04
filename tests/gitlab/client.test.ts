@@ -85,6 +85,26 @@ describe("GitLabClient keeps credentials in the environment away from other serv
   });
 });
 
+describe("GitLabClient keeps glab from reporting each command", () => {
+  it("turns glab's usage reports off for its own commands, because each report is one more request to wait for", async () => {
+    const gitlab = new FakeGitLab();
+    const gitLab = client(gitlab);
+
+    await gitLab.verifyPrerequisites();
+    const { pullRequest } = await gitLab.loadPullRequest(mrUrl);
+    await gitLab.publishReview(
+      pullRequest,
+      { confirmed: true, event: "REQUEST_CHANGES", body: "One fix.", selectedCommentIds: [] },
+      [{ id: "S1", type: "line", body: "Comment S1.", path: "src/example.ts", line: 2, side: "RIGHT" }],
+    );
+    await gitLab.clonePullRequest(mrUrl, "/work/review");
+
+    const commands = gitlab.calls.filter(({ command }) => command === "glab");
+    expect(commands.length).toBeGreaterThan(15);
+    expect(commands.filter(({ options }) => options?.env?.GLAB_SEND_TELEMETRY !== "0").map(({ args }) => args.join(" "))).toEqual([]);
+  });
+});
+
 describe("GitLabClient with a server on a port of its own", () => {
   it("names the server to glab without the port, and keeps the port in every link", async () => {
     const gitlab = new FakeGitLab();
@@ -450,8 +470,14 @@ describe("GitLabClient publishes a review", () => {
     const gitlab = new FakeGitLab();
     const { pullRequest } = await client(gitlab).loadPullRequest(mrUrl);
     gitlab.calls.length = 0;
+    gitlab.timeline.length = 0;
     return { gitlab, pullRequest };
   }
+  const isRead = (args: string[]) => !args.includes("--method");
+  const savesDraft = (args: string[]) => args[1] === `${mergeRequest}/draft_notes` && args.includes("POST");
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, index) => comment(`S${index + 1}`, { path: "src/example.ts", line: 2, side: "RIGHT" }));
+  const later = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
   it("saves the comments as drafts on their lines and publishes them with the summary as one review", async () => {
     const { gitlab, pullRequest } = await setUp();
@@ -474,6 +500,34 @@ describe("GitLabClient publishes a review", () => {
       `POST ${mergeRequest}/draft_notes`,
       `POST ${mergeRequest}/draft_notes/bulk_publish`,
     ]);
+  });
+
+  it("runs the checks that write nothing at the same time, because each is a glab command to wait for", async () => {
+    const { gitlab, pullRequest } = await setUp();
+
+    await client(gitlab).publishReview(pullRequest, request("APPROVE"), [added]);
+
+    // The server's version, the merge request, the approvals, the latest notes, the user's drafts, and the diff.
+    expect(gitlab.mostAtOnce(isRead)).toBe(6);
+    const firstWrite = gitlab.calls.findIndex(({ args }) => !isRead(args));
+    expect(gitlab.calls.slice(0, firstWrite).map(({ args }) => args.slice(0, 2).join(" "))).toEqual([
+      "api version",
+      `api ${mergeRequest}`,
+      `api ${mergeRequest}/approvals`,
+      `api ${mergeRequest}/notes?sort=desc&order_by=created_at&per_page=20`,
+      `api ${mergeRequest}/draft_notes?per_page=100`,
+      "mr diff",
+    ]);
+  });
+
+  it("saves four comments at a time, so a long review does not wait for one glab command after another", async () => {
+    const { gitlab, pullRequest } = await setUp();
+
+    await client(gitlab).publishReview(pullRequest, request("COMMENT"), many(9));
+
+    expect(gitlab.mostAtOnce(savesDraft)).toBe(4);
+    expect(gitlab.published.map(({ note }) => note).sort()).toEqual(many(9).map(({ body }) => body).sort());
+    expect(gitlab.drafts).toEqual([]);
   });
 
   it("labels every body it sends as JSON, because GitLab ignores the fields of one that is not", async () => {
@@ -541,6 +595,14 @@ describe("GitLabClient publishes a review", () => {
     expect(await client(gitlab).publishReview(pullRequest, request("REQUEST_CHANGES"), [added]))
       .toEqual({ url: mrUrl, state: "CHANGES_REQUESTED" });
     expect(gitlab.bulkPublishRequests).toEqual([{ note: "Overall this needs one fix.", reviewer_state: "requested_changes" }]);
+  });
+
+  it("asks who the user is and what GitLab recorded for the reviewers at the same time", async () => {
+    const { gitlab, pullRequest } = await setUp();
+
+    await client(gitlab).publishReview(pullRequest, request("REQUEST_CHANGES"), [added]);
+
+    expect(gitlab.mostAtOnce((args) => args[1] === "user" || args[1] === `${mergeRequest}/reviewers?per_page=100`)).toBe(2);
   });
 
   it("reports a plain review when GitLab does not let the user request changes", async () => {
@@ -655,6 +717,20 @@ describe("GitLabClient publishes a review", () => {
       expect(gitlab.writes).toEqual([]);
     });
 
+    it("for the first reason in the order of the checks, also when a later check fails sooner", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      gitlab.version = "19.1.4-ee";
+      gitlab.mergeRequest = { ...gitlab.mergeRequest, diff_refs: { ...diffRefs, base_sha: "other-base" } };
+      gitlab.cannotReadDrafts = true;
+      gitlab.waitsBefore = (args) => (args[1] === "version" ? later(20) : args[1] === mergeRequest ? later(10) : undefined);
+
+      await expect(client(gitlab).publishReview(pullRequest, request("COMMENT"), [added])).rejects.toBeInstanceOf(UnsupportedByHostError);
+
+      gitlab.version = "19.7.0";
+      await expect(client(gitlab).publishReview(pullRequest, request("COMMENT"), [added])).rejects.toBeInstanceOf(StalePullRequestError);
+      expect(gitlab.writes).toEqual([]);
+    });
+
     it("when the user already has drafts there, because GitLab would publish them too", async () => {
       const { gitlab, pullRequest } = await setUp();
       gitlab.drafts = [{ id: 1, note: "A private thought." }];
@@ -703,6 +779,41 @@ describe("GitLabClient publishes a review", () => {
       expect(gitlab.drafts).toEqual([]);
       expect(gitlab.published).toEqual([]);
       expect(gitlab.bulkPublishRequests).toEqual([]);
+    });
+
+    it("starts no further comment, and removes the ones that were already on their way", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      gitlab.rejectDraft = ({ note }) => (note === "Comment S1." ? "400 Bad request" : undefined);
+
+      await expect(client(gitlab).publishReview(pullRequest, request("COMMENT"), many(9))).rejects.toThrow("GitLab rejected the comment");
+      expect(gitlab.writes).toEqual([
+        ...Array.from({ length: 4 }, () => `POST ${mergeRequest}/draft_notes`),
+        `DELETE ${mergeRequest}/draft_notes/700`,
+        `DELETE ${mergeRequest}/draft_notes/701`,
+        `DELETE ${mergeRequest}/draft_notes/702`,
+      ]);
+      expect(gitlab.drafts).toEqual([]);
+    });
+
+    it("waits for a comment GitLab is still saving before it removes the drafts, so none is left behind", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      gitlab.rejectDraft = ({ note }) => (note === "Comment S2." ? "400 Bad request" : undefined);
+      gitlab.waitsBefore = (_args, input) => (input?.includes("Comment S3.") ? later(20) : undefined);
+
+      await expect(client(gitlab).publishReview(pullRequest, request("COMMENT"), many(3))).rejects.toThrow("GitLab rejected the comment");
+      // A draft that arrived after the others were removed would stay in GitLab and go out with the next review.
+      await later(40);
+      expect(gitlab.drafts).toEqual([]);
+      expect(gitlab.published).toEqual([]);
+    });
+
+    it("names the first rejected comment in the order of the review, also when GitLab rejects a later one sooner", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      gitlab.rejectDraft = ({ note }) => (note === "Comment S1." || note === "Comment H2." ? "400 Bad request" : undefined);
+      gitlab.waitsBefore = (_args, input) => (input?.includes("Comment S1.") ? later(20) : undefined);
+
+      await expect(client(gitlab).publishReview(pullRequest, request("COMMENT"), [added, unchanged]))
+        .rejects.toThrow("GitLab rejected the comment on src/example.ts:2. 400 Bad request (HTTP 400)");
     });
 
     it("names the drafts it could not remove", async () => {

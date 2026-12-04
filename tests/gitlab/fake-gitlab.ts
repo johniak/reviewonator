@@ -129,6 +129,10 @@ export class FakeGitLab implements CommandRunner {
   cloneFails: string | undefined;
   /** The commit a clone ends up at. Another one than the merge request's head means it cloned something else. */
   clonedHead = "head-sha";
+  /** A pause before GitLab answers a command, for a test in which one answer has to come after another. */
+  waitsBefore: (args: string[], input?: string) => Promise<void> | void = () => {};
+  /** Where each command started (1) and ended (-1), in the order it happened. */
+  readonly timeline: Array<{ args: string[]; step: 1 | -1 }> = [];
   private nextDraftId = 700;
   private publishAttempted = false;
 
@@ -136,8 +140,31 @@ export class FakeGitLab implements CommandRunner {
     return this.calls.filter(({ args }) => args.includes("--method")).map(({ args }) => `${args[args.indexOf("--method") + 1]} ${args[1]}`);
   }
 
+  /** The most of the chosen commands that were running at the same moment. */
+  mostAtOnce(chosen: (args: string[]) => boolean = () => true): number {
+    let running = 0;
+    let most = 0;
+    for (const { args, step } of this.timeline) {
+      if (!chosen(args)) continue;
+      running += step;
+      most = Math.max(most, running);
+    }
+    return most;
+  }
+
   async run(command: string, args: string[], input?: string, options?: RunOptions): Promise<CommandResult> {
     this.calls.push({ command, args, input, options });
+    this.timeline.push({ args, step: 1 });
+    try {
+      // An answer never comes in the moment the command starts.
+      await this.waitsBefore(args, input);
+      return this.answer(command, args, input);
+    } finally {
+      this.timeline.push({ args, step: -1 });
+    }
+  }
+
+  private answer(command: string, args: string[], input?: string): CommandResult {
     if (command === "git") return this.git(args);
     if (command !== "glab") throw new Error(`Unexpected command: ${command}`);
     if (!this.installed) throw Object.assign(new Error("Executable not found in $PATH"), { code: "ENOENT" });
