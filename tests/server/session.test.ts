@@ -73,6 +73,21 @@ describe("ReviewSession on a host that makes it wait", () => {
     await publishing;
   });
 
+  it("tells the page of a wait that began before the publish, such as one for the contents of a file", async () => {
+    const host = new SlowHost();
+    const session = new ReviewSession(pullRequest, patch, review, host);
+    host.say(waits);
+    const before = session.version;
+
+    const publishing = session.publish(publication);
+
+    expect(session.snapshot().waitingForHost).toBe(waits);
+    // The page reads the session again only when it hears of a change.
+    expect(session.version).toBeGreaterThan(before);
+    host.finish();
+    await publishing;
+  });
+
   it("keeps a wait to itself while nothing is being published", () => {
     const host = new SlowHost();
     const session = new ReviewSession(pullRequest, patch, review, host);

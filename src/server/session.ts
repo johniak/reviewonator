@@ -409,6 +409,8 @@ export class ReviewSession {
     });
 
     this.state = "publishing";
+    // A wait that began earlier, as for the contents of a file, now holds the publish up, so the page hears of it.
+    if (this.hostWait) this.notifyChanged();
     try {
       const currentHead = await this.host.getHeadSha(this.pullRequest.url);
       if (currentHead !== this.pullRequest.headRefOid) {
