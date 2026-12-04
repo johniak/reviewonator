@@ -1439,6 +1439,9 @@ a.briefing-ticket:hover { background: var(--pc-bg-hover); border-color: var(--pc
 .publish-confirmation input { width: 16px; height: 16px; margin: 0; accent-color: var(--pc-accent); }
 .publish-confirmation svg { color: var(--pc-success); }
 .publish-button { width: auto; justify-self: end; min-width: 200px; }
+/* What the host makes the publish wait for: a state to read, not an error. */
+.publish-notice { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--pc-fg-muted); font-size: 13px; line-height: 20px; }
+.publish-notice svg { flex: 0 0 auto; }
 .dialog-footer > a { display: inline-flex; align-items: center; gap: 4px; justify-self: start; color: var(--pc-fg-muted); font-size: var(--pc-text-small); text-decoration: none; }
 .dialog-footer > a:hover { color: var(--pc-fg-default); }
 

@@ -36,17 +36,63 @@ function pageWording(): string {
 
 const otherHostWording = /GitHub|pull request|\bPRs?\b/i;
 
+/** The page's event stream, read from the server the way a browser reads it. */
+function eventSourceOf(server: ReturnType<typeof createApp>) {
+  return class {
+    onerror: (() => void) | null = null;
+    private readonly listeners = new Map<string, Array<(event: Event) => void>>();
+    private reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    private closed = false;
+
+    constructor(url: string) {
+      void this.read(url);
+    }
+
+    addEventListener(type: string, listener: (event: Event) => void) {
+      this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+    }
+
+    close() {
+      this.closed = true;
+      void this.reader?.cancel();
+    }
+
+    private async read(url: string) {
+      const response = await server.request(url);
+      this.reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      for (;;) {
+        const { done, value } = await this.reader.read();
+        if (done || this.closed) break;
+        text += decoder.decode(value, { stream: true });
+        for (let end = text.indexOf("\n\n"); end >= 0; end = text.indexOf("\n\n")) {
+          const type = /^event: (.+)$/m.exec(text.slice(0, end))?.[1];
+          text = text.slice(end + 2);
+          if (type) for (const listener of this.listeners.get(type) ?? []) listener(new Event(type));
+        }
+      }
+      // A browser reports a stream that ended and connects again.
+      if (!this.closed) this.onerror?.();
+    }
+  };
+}
+
 /** Opens the page on a real session that talks to the GitLab client, with a GitLab behind `glab` that keeps state. */
-async function openMergeRequest(gitlab: FakeGitLab) {
+async function openMergeRequest(
+  gitlab: FakeGitLab,
+  { live = false, pause }: { live?: boolean; pause?: (milliseconds: number) => Promise<void> } = {},
+) {
   gitlab.discussions = [
     { notes: [{ id: 10, type: null, body: "Why now?", author: { username: "maintainer" }, created_at: "2026-07-14T12:00:00Z", system: false }] },
     { notes: [{ id: 11, type: null, body: "approved this merge request", author: { username: "maintainer" }, created_at: "2026-07-14T13:00:00Z", system: true }] },
   ];
-  const host = new GitLabClient(gitlab, "gitlab.com");
+  const host = new GitLabClient(gitlab, "gitlab.com", process.env, pause);
   const loaded = await host.loadPullRequest(mrUrl);
   validateReviewLocations(review, loaded.patch);
-  const session = new ReviewSession(loaded.pullRequest, loaded.patch, review, host, loaded.discussion, false, loaded.viewedFiles);
+  const session = new ReviewSession(loaded.pullRequest, loaded.patch, review, host, loaded.discussion, live, loaded.viewedFiles);
   const serverApp = createApp({ html: "<html></html>", favicon: "<svg></svg>", token: "secret", session });
+  vi.stubGlobal("EventSource", eventSourceOf(serverApp));
   vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
     const value = input instanceof Request ? input.url : input.toString();
     const url = new URL(value, "http://reviewonator.local");
@@ -124,6 +170,45 @@ describe("a review session of a GitLab merge request", () => {
     expect(gitlab.published.map((draft) => draft.note)).toEqual(["This value should come from the caller."]);
     expect(gitlab.summaries).toEqual(["The change needs one correction before it is safe to merge."]);
     expect(gitlab.reviewerState).toBe("requested_changes");
+  });
+
+  describe("when GitLab's limit of requests is reached while a review is being published", () => {
+    const waits = "GitLab's limit of requests is reached. Reviewonator waits a minute and then goes on by itself.";
+
+    /** Opens the page on a GitLab whose minute of waiting lasts until the test lets it pass. */
+    async function openWithLimit(live: boolean) {
+      const gitlab = new FakeGitLab();
+      let pass!: () => void;
+      const minute = new Promise<void>((resolve) => { pass = resolve; });
+      await openMergeRequest(gitlab, {
+        live,
+        pause: () => minute.then(() => { gitlab.requestsLeft = Number.POSITIVE_INFINITY; }),
+      });
+      const dialog = await publish(/^Comment/);
+      gitlab.requestsLeft = 0;
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /I confirm/ }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Publish review" }));
+      return { gitlab, dialog, pass };
+    }
+
+    it.each([
+      ["a page that is not live", false],
+      ["a live page", true],
+    ])("says on %s that GitLab makes it wait a minute, and publishes when the minute has passed", async (_page, live) => {
+      const { gitlab, dialog, pass } = await openWithLimit(live);
+
+      expect(await within(dialog).findByRole("status")).toHaveTextContent(waits);
+      expect(within(dialog).getByRole("button", { name: "Publishing…" })).toBeDisabled();
+      // The wait is not an error, and the stream of a live page stays connected through it.
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(gitlab.published).toEqual([]);
+
+      pass();
+
+      expect(await screen.findByRole("heading", { name: "Review comment published" })).toBeVisible();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(gitlab.published.map((draft) => draft.note)).toEqual(["This value should come from the caller."]);
+    });
   });
 
   it("says so when GitLab recorded less than was asked for, and keeps the tab open for the warning", async () => {

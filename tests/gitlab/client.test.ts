@@ -826,6 +826,141 @@ describe("GitLabClient publishes a review", () => {
     });
   });
 
+  describe("when GitLab refuses a request for its limit of requests", () => {
+    const waits = "GitLab's limit of requests is reached. Reviewonator waits a minute and then goes on by itself.";
+    const gaveUp = "GitLab's limit of requests is reached, and waiting for it did not help. Try again in a few minutes.";
+
+    /**
+     * A client whose minute of waiting passes at once. After it GitLab takes requests again, as it does when the
+     * next minute starts, unless a test wants the limit to last.
+     */
+    function patient(gitlab: FakeGitLab, afterPause = () => { gitlab.requestsLeft = Number.POSITIVE_INFINITY; }) {
+      const pauses: number[] = [];
+      const said: Array<string | undefined> = [];
+      const waiting = new GitLabClient(gitlab, "gitlab.com", process.env, async (milliseconds) => {
+        pauses.push(milliseconds);
+        // By now every request that was refused together is waiting.
+        await later(5);
+        afterPause();
+      });
+      waiting.onWaiting((reason) => said.push(reason));
+      return { waiting, pauses, said };
+    }
+
+    it("waits a minute, says so, and then saves the comments and publishes the review", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      // Enough for the four checks and for two of the five comments.
+      gitlab.requestsLeft = 6;
+      const { waiting, pauses, said } = patient(gitlab);
+
+      const published = await waiting.publishReview(pullRequest, request("COMMENT"), many(5));
+
+      expect(gitlab.refusedForLimit).toEqual(Array.from({ length: 3 }, () => `POST ${mergeRequest}/draft_notes`));
+      // The comments that were refused together wait once, not a minute each.
+      expect(pauses).toEqual([60_000]);
+      expect(said).toEqual([waits, undefined]);
+      expect(published).toEqual({ url: mrUrl, state: "COMMENTED" });
+      expect(gitlab.published.map(({ note }) => note).sort()).toEqual(many(5).map(({ body }) => body).sort());
+      expect(gitlab.drafts).toEqual([]);
+    });
+
+    it("waits also for the first request of a publish, which only reads", async () => {
+      const { gitlab } = await setUp();
+      gitlab.requestsLeft = 0;
+      const { waiting, pauses } = patient(gitlab);
+
+      expect(await waiting.getHeadSha(mrUrl)).toBe("head-sha");
+      expect(pauses).toEqual([60_000]);
+    });
+
+    it("removes its drafts once GitLab takes requests again, when the limit is reached while it cleans up", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      gitlab.rejectDraft = ({ note }) => (note === "Comment S1." ? "400 Bad request" : undefined);
+      // Enough for the four checks and the three comments, but not for removing the two that were saved.
+      gitlab.requestsLeft = 7;
+      const { waiting, pauses } = patient(gitlab);
+
+      await expect(waiting.publishReview(pullRequest, request("COMMENT"), many(3)))
+        .rejects.toThrow(/^GitLab rejected the comment on src\/example\.ts:2\. 400 Bad request \(HTTP 400\)$/);
+      expect(pauses).toEqual([60_000]);
+      expect(gitlab.drafts).toEqual([]);
+    });
+
+    it("publishes once more after a minute when GitLab refuses the publish itself and nothing went out", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      gitlab.publishesOverNoteLimit = 1;
+      const { waiting, pauses, said } = patient(gitlab);
+
+      const published = await waiting.publishReview(pullRequest, request("COMMENT"), [added, unchanged]);
+
+      expect(pauses).toEqual([60_000]);
+      expect(said).toEqual([waits, undefined]);
+      expect(gitlab.bulkPublishRequests).toHaveLength(2);
+      expect(published).toEqual({ url: mrUrl, state: "COMMENTED" });
+      expect(gitlab.published.map(({ note }) => note)).toEqual(["Comment S1.", "Comment H2."]);
+      expect(gitlab.summaries).toEqual(["Overall this needs one fix."]);
+    });
+
+    it("does not wait a second minute when its checks after the refused publish already waited", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      // Enough for the four checks, the two comments, and the look at the drafts before publishing.
+      gitlab.requestsLeft = 7;
+      const { waiting, pauses } = patient(gitlab);
+
+      const published = await waiting.publishReview(pullRequest, request("COMMENT"), [added, unchanged]);
+
+      expect(gitlab.refusedForLimit[0]).toBe(`POST ${mergeRequest}/draft_notes/bulk_publish`);
+      expect(pauses).toEqual([60_000]);
+      expect(published).toEqual({ url: mrUrl, state: "COMMENTED" });
+      expect(gitlab.published).toHaveLength(2);
+    });
+
+    it("never publishes again when GitLab answers with the limit after comments went out", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      gitlab.bulkPublishFails = "afterComments";
+      gitlab.bulkPublishFailureStatus = 429;
+      const { waiting, pauses } = patient(gitlab);
+
+      const published = await waiting.publishReview(pullRequest, request("COMMENT", ""), [added, removed]);
+
+      expect(gitlab.bulkPublishRequests).toHaveLength(1);
+      expect(pauses).toEqual([]);
+      expect(published.warning).toContain("GitLab reported an error while it published the review");
+      // Comments are public, so nothing may read as an invitation to publish once more.
+      expect(published.warning).not.toContain("Try again");
+      expect(gitlab.published).toHaveLength(2);
+    });
+
+    it("gives up when GitLab refuses the publish a second time, and leaves nothing behind", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      gitlab.publishesOverNoteLimit = 2;
+      const { waiting, pauses } = patient(gitlab);
+
+      await expect(waiting.publishReview(pullRequest, request("COMMENT"), [added, unchanged]))
+        .rejects.toThrow(`GitLab did not publish the review. ${gaveUp}`);
+      expect(pauses).toEqual([60_000]);
+      expect(gitlab.bulkPublishRequests).toHaveLength(2);
+      expect(gitlab.published).toEqual([]);
+      expect(gitlab.drafts).toEqual([]);
+    });
+
+    it("gives up after two minutes of a limit that does not pass, with nothing public", async () => {
+      const { gitlab, pullRequest } = await setUp();
+      gitlab.requestsLeft = 6;
+      const { waiting, pauses, said } = patient(gitlab, () => {});
+
+      await expect(waiting.publishReview(pullRequest, request("COMMENT"), many(5))).rejects.toThrow(
+        `The review was not published. ${gaveUp} 2 draft comments could not be removed. Delete them in GitLab before you publish again.`,
+      );
+      expect(pauses).toEqual([60_000, 60_000]);
+      expect(said).toEqual([waits, undefined, waits, undefined]);
+      // The cleanup does not wait once more for the limit the comments already waited for.
+      expect(gitlab.writes.filter((write) => write.startsWith("DELETE"))).toHaveLength(1);
+      expect(gitlab.published).toEqual([]);
+      expect(gitlab.bulkPublishRequests).toEqual([]);
+    });
+  });
+
   describe("when the user's drafts change while the review is being saved", () => {
     it("removes its own drafts and publishes nothing, because GitLab would publish the other draft too", async () => {
       const { gitlab, pullRequest } = await setUp();

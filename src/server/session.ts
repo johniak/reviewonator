@@ -74,6 +74,8 @@ export class ReviewSession {
   private agentWaiters: ((result: AgentWaitResult) => void)[] = [];
   private changeVersion = 0;
   private changeWaiters: ((version: number | null) => void)[] = [];
+  /** What the host makes Reviewonator wait for at this moment, in a sentence for the person. */
+  private hostWait: string | undefined;
   private readonly viewedFiles: Set<string>;
 
   constructor(
@@ -92,6 +94,11 @@ export class ReviewSession {
     this.viewedFiles = new Set(viewedFiles);
     this.resultPromise = new Promise((resolve) => {
       this.resolveResult = resolve;
+    });
+    host.onWaiting?.((reason) => {
+      this.hostWait = reason;
+      // Only a publish makes the page wait with nothing to show, so only then does the page hear of it.
+      if (this.state === "publishing") this.notifyChanged();
     });
     for (const file of parsePatchFiles(patch, "reviewonator-context", true).flatMap((item) => item.files)) {
       this.fileRevisions.set(file.name, {
@@ -128,6 +135,8 @@ export class ReviewSession {
       host: this.host.name,
       /** What this host cannot do, so the page does not offer it. */
       unsupported: this.host.setFileViewed ? [] : ["viewedFiles" as const],
+      /** What the host makes a publish wait for at this moment, such as its limit of requests. */
+      waitingForHost: this.state === "publishing" ? this.hostWait ?? null : null,
       viewedFiles: [...this.viewedFiles],
       fileUrls: Object.fromEntries(
         this.pullRequest.files.map((file) => [file.path, this.host.fileUrl(this.pullRequest, file.path)]),

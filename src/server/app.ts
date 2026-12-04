@@ -37,7 +37,8 @@ export function createApp({ html, favicon, token, session, updates, preferences 
     return streamSSE(context, async (stream) => {
       let version = session.version;
       await stream.writeSSE({ event: "ready", data: String(version) });
-      while (session.isOpen) {
+      // Until the session ends: it also changes while a review is being published.
+      for (;;) {
         const nextVersion = await session.waitForChange(version);
         if (nextVersion === null) break;
         version = nextVersion;

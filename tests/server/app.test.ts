@@ -133,6 +133,58 @@ describe("Reviewonator HTTP API", () => {
     expect((await app.request("/api/events?token=wrong")).status).toBe(401);
   });
 
+  it("keeps the event stream open while a review is being published, so the page hears what the host waits for", async () => {
+    /** A host that says it waits, and whose publish ends when the test lets it. */
+    class WaitingHost extends AppGitHub {
+      say: (reason: string | undefined) => void = () => {};
+      finish!: () => void;
+      private readonly finished = new Promise<void>((resolve) => { this.finish = resolve; });
+
+      onWaiting(listener: (reason: string | undefined) => void) { this.say = listener; }
+      override async publishReview(pr: PullRequest, request: PublishRequest, comments: ReviewComment[]) {
+        await this.finished;
+        return super.publishReview(pr, request, comments);
+      }
+    }
+    const host = new WaitingHost();
+    const session = new ReviewSession(pullRequest, patch, review, host, discussion, true);
+    const app = createApp({ html: "<html>Reviewonator</html>", favicon: "<svg>R</svg>", token: "secret", session });
+    const reader = (await app.request("/api/events?token=secret")).body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    /** The next event of the stream, or nothing when the stream has ended. */
+    const nextEvent = async (): Promise<string | undefined> => {
+      while (!text.includes("\n\n")) {
+        const { done, value } = await reader.read();
+        if (done) return undefined;
+        text += decoder.decode(value, { stream: true });
+      }
+      const event = text.slice(0, text.indexOf("\n\n"));
+      text = text.slice(text.indexOf("\n\n") + 2);
+      return /^event: (.+)$/m.exec(event)?.[1];
+    };
+    const waitingForHost = async () =>
+      (await (await app.request("/api/session", { headers: { authorization: "Bearer secret" } })).json()).waitingForHost;
+    expect(await nextEvent()).toBe("ready");
+
+    const publishing = app.request("/api/publish", authenticated({ confirmed: true, event: "APPROVE", body: "", selectedCommentIds: [] }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    host.say("The host's limit of requests is reached.");
+
+    expect(await nextEvent()).toBe("session");
+    expect(await waitingForHost()).toBe("The host's limit of requests is reached.");
+
+    host.say(undefined);
+
+    expect(await nextEvent()).toBe("session");
+    expect(await waitingForHost()).toBeNull();
+
+    host.finish();
+    expect((await publishing).status).toBe(200);
+    // The stream ends with the session.
+    expect(await nextEvent()).toBeUndefined();
+  });
+
   it("rejects a publication without explicit confirmation", async () => {
     const { app } = testApp();
     const response = await app.request("/api/publish", authenticated({

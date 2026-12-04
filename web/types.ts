@@ -26,6 +26,8 @@ export type SessionSnapshot = {
   agentPending: boolean;
   /** Set while an early review waits for the agent's final delivery. */
   reviewing: { startedAt: string } | null;
+  /** What the host makes a publish wait for at this moment, such as its limit of requests. */
+  waitingForHost: string | null;
 };
 
 export type CommentActions = {

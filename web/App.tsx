@@ -121,6 +121,17 @@ export function App() {
     );
   }, [session?.live]);
 
+  // A page that is not live hears nothing from the server, because nothing there changes by itself. A publish is
+  // the exception: the host can make it wait, and the session says so. A wait that began before the stream was
+  // connected is read once the stream is ready.
+  useEffect(() => {
+    if (!publishing || session?.live || typeof EventSource === "undefined") return;
+    const reload = () => {
+      api.loadSession().then(setSession).catch(() => {});
+    };
+    return api.subscribeToSession(reload, () => {}, reload);
+  }, [publishing, session?.live]);
+
   useEffect(() => {
     if (!pendingCommentId) return;
     let cancelled = false;
@@ -815,6 +826,7 @@ export function App() {
         initialBody={publishBody}
         initialEvent={review.recommendation}
         publishing={publishing}
+        notice={session.waitingForHost}
         error={actionError}
         onOpenChange={setPublishOpen}
         onPublish={publish}

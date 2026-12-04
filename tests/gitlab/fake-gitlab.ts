@@ -38,6 +38,13 @@ const failure = (status: number, message: string): CommandResult => ({
 
 const lines = (items: unknown[]) => ok(items.map((item) => JSON.stringify(item)).join("\n"));
 
+/** What `glab api` prints when gitlab.com refuses a request for its limit of requests, as seen on 2026-12-04. */
+const overLimit: CommandResult = {
+  stdout: "Rate limit exceeded; see https://docs.gitlab.com/user/gitlab_com/rate_limits/ for more details",
+  stderr: "glab: HTTP 429",
+  exitCode: 1,
+};
+
 type Draft = { id: number; note: string; position?: unknown; line_code?: string | null };
 type Note = { id: number; body: string; system: boolean; author: { username: string } };
 
@@ -121,6 +128,20 @@ export class FakeGitLab implements CommandRunner {
   cannotReadDrafts = false;
   /** A glab command that cannot even start, such as one that hits a limit of the machine. */
   cannotStart: (args: string[]) => boolean = () => false;
+  /**
+   * How many more requests GitLab takes in this minute. It refuses the ones after that, until a test gives it
+   * requests again, as the next minute does.
+   */
+  requestsLeft = Number.POSITIVE_INFINITY;
+  /** The requests GitLab refused for that limit. */
+  readonly refusedForLimit: string[] = [];
+  /**
+   * How many times GitLab refuses to publish because the review has more notes than it takes in a minute. It checks
+   * that before it publishes anything.
+   */
+  publishesOverNoteLimit = 0;
+  /** The status of a publish that fails as `bulkPublishFails` says. */
+  bulkPublishFailureStatus = 500;
   refuseApproval: string | undefined;
   /** GitLab records a plain review for someone who may not request changes. */
   mayRequestChanges = true;
@@ -183,7 +204,13 @@ export class FakeGitLab implements CommandRunner {
       // GitLab reads the fields of a body only when it is labelled as JSON.
       const labelled = args[args.indexOf("--header") + 1] === "Content-Type: application/json" && args.includes("--header");
       if (input !== undefined && !labelled) return failure(400, "400 Bad request - the body is not labelled as JSON");
-      return this.api(args[1], args.includes("--method") ? args[args.indexOf("--method") + 1] : "GET", input);
+      const method = args.includes("--method") ? args[args.indexOf("--method") + 1] : "GET";
+      if (this.requestsLeft <= 0) {
+        this.refusedForLimit.push(`${method} ${args[1]}`);
+        return overLimit;
+      }
+      this.requestsLeft -= 1;
+      return this.api(args[1], method, input);
     }
     throw new Error(`Unexpected glab command: ${args.join(" ")}`);
   }
@@ -259,6 +286,11 @@ export class FakeGitLab implements CommandRunner {
   private bulkPublish(body: Record<string, unknown>): CommandResult {
     this.publishAttempted = true;
     this.bulkPublishRequests.push(body);
+    if (this.publishesOverNoteLimit > 0) {
+      this.publishesOverNoteLimit -= 1;
+      return failure(429, "This endpoint has been requested too many times. Try again later.");
+    }
+    const failed = (message: string) => failure(this.bulkPublishFailureStatus, message);
     const decide = () => {
       if (body.reviewer_state === "requested_changes") this.reviewerState = this.mayRequestChanges ? "requested_changes" : "reviewed";
       else if (body.reviewer_state === "reviewed") this.reviewerState = "reviewed";
@@ -268,18 +300,18 @@ export class FakeGitLab implements CommandRunner {
     };
     const decidesNow = this.decidesFirst && body.reviewer_state === "requested_changes";
     if (decidesNow) decide();
-    if (this.bulkPublishFails === "before") return failure(500, "500 Internal Server Error");
+    if (this.bulkPublishFails === "before") return failed("500 Internal Server Error");
     const publishing = this.drafts.filter((draft) => !this.keepsDraftsPending.includes(draft.id));
     this.published.push(...publishing);
     for (const draft of publishing) this.addNote(draft.note, false);
-    if (this.bulkPublishFails === "afterComments") return failure(500, "500 Internal Server Error");
+    if (this.bulkPublishFails === "afterComments") return failed("500 Internal Server Error");
     this.drafts = this.drafts.filter((draft) => this.keepsDraftsPending.includes(draft.id));
     if (this.bulkPublishFails === "afterDrafts") return failure(422, "Note is too long");
     if (typeof body.note === "string") {
       this.summaries.push(body.note);
       this.addNote(body.note, false);
     }
-    if (this.bulkPublishFails === "afterSummary") return failure(500, "500 Internal Server Error");
+    if (this.bulkPublishFails === "afterSummary") return failed("500 Internal Server Error");
     if (!decidesNow) decide();
     return ok();
   }

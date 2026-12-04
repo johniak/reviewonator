@@ -72,6 +72,11 @@ export interface ReviewHost {
     request: PublishRequest,
     comments: ReviewComment[],
   ): Promise<PublishedReview>;
+  /**
+   * Optional: a host whose client sometimes has to wait, as for a limit of requests, tells the listener what it
+   * waits for, in a sentence for the person, and `undefined` when it goes on.
+   */
+  onWaiting?(listener: (reason: string | undefined) => void): void;
   /** Optional: a host without a per-user "viewed" flag leaves it out, and the session reports it as unsupported. */
   setFileViewed?(pr: PullRequest, path: string, viewed: boolean): Promise<void>;
 }

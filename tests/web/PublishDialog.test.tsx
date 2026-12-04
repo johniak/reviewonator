@@ -131,4 +131,30 @@ describe("PublishDialog", () => {
     expect(working).toContain("color: var(--pc-on-accent)");
     expect(working).toContain("background: var(--pc-accent)");
   });
+
+  it("says what the host makes Reviewonator wait for, only while the review is on its way", () => {
+    const waits = "GitLab's limit of requests is reached. Reviewonator waits a minute and then goes on by itself.";
+    const dialog = (publishing: boolean, notice: string | null) => (
+      <PublishDialog
+        open
+        comments={[]}
+        initialBody=""
+        initialEvent="COMMENT"
+        publishing={publishing}
+        notice={notice}
+        error={null}
+        onOpenChange={vi.fn()}
+        onPublish={vi.fn()}
+      />
+    );
+    const { rerender } = render(dialog(true, null));
+    expect(screen.queryByRole("status")).toBeNull();
+
+    rerender(dialog(true, waits));
+    expect(screen.getByRole("status")).toHaveTextContent(waits);
+
+    // A wait the page heard of earlier is not shown once nothing is being published.
+    rerender(dialog(false, waits));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
 });

@@ -33,6 +33,59 @@ class FakeGitHub implements ReviewHost {
   }
 }
 
+/** A host that can make its client wait, and says so. A publish on it ends when the test lets it. */
+class SlowHost extends FakeGitHub {
+  say: (reason: string | undefined) => void = () => {};
+  finish!: () => void;
+  private readonly finished = new Promise<void>((resolve) => { this.finish = resolve; });
+
+  onWaiting(listener: (reason: string | undefined) => void) { this.say = listener; }
+  override async publishReview(pr: PullRequest, request: PublishRequest, comments: ReviewComment[]): Promise<PublishedReview> {
+    await this.finished;
+    return super.publishReview(pr, request, comments);
+  }
+}
+
+describe("ReviewSession on a host that makes it wait", () => {
+  const publication = { confirmed: true, event: "COMMENT", body: "", selectedCommentIds: [] };
+  const waits = "The host's limit of requests is reached.";
+
+  it("tells the page what it waits for while a review is being published, and nothing once it goes on", async () => {
+    const host = new SlowHost();
+    const session = new ReviewSession(pullRequest, patch, review, host);
+    expect(session.snapshot().waitingForHost).toBeNull();
+
+    const publishing = session.publish(publication);
+    // The session asks for the head of the pull request first.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const before = session.version;
+    host.say(waits);
+
+    expect(session.snapshot().waitingForHost).toBe(waits);
+    expect(session.version).toBeGreaterThan(before);
+
+    const whileWaiting = session.version;
+    host.say(undefined);
+
+    expect(session.snapshot().waitingForHost).toBeNull();
+    expect(session.version).toBeGreaterThan(whileWaiting);
+    host.finish();
+    await publishing;
+  });
+
+  it("keeps a wait to itself while nothing is being published", () => {
+    const host = new SlowHost();
+    const session = new ReviewSession(pullRequest, patch, review, host);
+    const before = session.version;
+
+    // Such as a wait for the contents of a file.
+    host.say(waits);
+
+    expect(session.snapshot().waitingForHost).toBeNull();
+    expect(session.version).toBe(before);
+  });
+});
+
 describe("ReviewSession", () => {
   it("starts with the files GitHub already marks as viewed for this user", () => {
     const session = new ReviewSession(pullRequest, patch, review, new FakeGitHub(), [], false, ["src/example.ts"]);

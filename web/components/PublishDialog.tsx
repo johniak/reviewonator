@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { CheckCircle2, EyeOff, ExternalLink, LoaderCircle, Send, X } from "lucide-react";
+import { CheckCircle2, EyeOff, ExternalLink, Hourglass, LoaderCircle, Send, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReviewEvent } from "../../src/domain/review";
 import { useHost, type HostTerms } from "../host";
@@ -14,6 +14,8 @@ type Props = {
   initialBody: string;
   initialEvent: ReviewEvent;
   publishing: boolean;
+  /** What the host makes the publish wait for at this moment. */
+  notice?: string | null;
   error: string | null;
   onOpenChange: (open: boolean) => void;
   onPublish: (input: { body: string; event: ReviewEvent }) => void;
@@ -35,6 +37,7 @@ export function PublishDialog({
   initialBody,
   initialEvent,
   publishing,
+  notice = null,
   error,
   onOpenChange,
   onPublish,
@@ -131,6 +134,9 @@ export function PublishDialog({
               I confirm that Reviewonator may publish this review to {host.name}.
             </label>
             {error && <p className="error-message" role="alert">{error}</p>}
+            {publishing && notice && (
+              <p className="publish-notice" role="status"><Hourglass aria-hidden="true" size={15} /> {notice}</p>
+            )}
             <button
               className="primary-button publish-button"
               type="button"

@@ -71,9 +71,11 @@ export const api = {
     method: "POST",
     body: JSON.stringify({ version }),
   }),
-  subscribeToSession: (onUpdate: () => void, onError: () => void) => {
+  /** `onReady` is called when the stream is connected, and again each time the browser has connected it anew. */
+  subscribeToSession: (onUpdate: () => void, onError: () => void, onReady?: () => void) => {
     const events = new EventSource(`/api/events?token=${encodeURIComponent(sessionToken())}`);
     events.addEventListener("session", onUpdate);
+    if (onReady) events.addEventListener("ready", onReady);
     events.onerror = onError;
     return () => events.close();
   },

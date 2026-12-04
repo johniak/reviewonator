@@ -6,6 +6,7 @@ Each release's notes on GitHub come from its section below. Releases before 0.11
 
 ### Changed
 
+- When GitLab refuses a request for its limit of requests, Reviewonator waits a minute and goes on by itself instead of failing with `HTTP 429`. gitlab.com takes 100 requests a minute from a user on the Free plan, which a long review, or one published right after reading many files, can reach. While a review is being published, the dialog says that Reviewonator is waiting.
 - The Publish button shows a turning icon and keeps its colour while the review is on its way, so a host that takes a few seconds no longer looks stuck.
 - Publishing a review to GitLab is several times faster. The checks before publishing run at the same time and the comments are saved ten at a time, so GitLab may list the comments of one review in a slightly different order than the review does.
 - Reviewonator's `glab` commands no longer send glab's usage report to GitLab. glab waits for that report after every command, which added about half a second to each of the dozens of commands of a review, so loading a merge request is faster too. Your own `glab` commands are not affected.

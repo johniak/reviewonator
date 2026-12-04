@@ -119,6 +119,13 @@ const credentialVariables = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN
 // What a server limits is the number of requests in a minute, and a review makes the same number either way.
 const draftsSavedAtOnce = 10;
 
+// gitlab.com answers a request over its limit with `Retry-After: 60`, and its limits count by the minute.
+const limitPause = 60_000;
+// How often one request waits for the limit before the refusal is given back.
+const limitPauses = 2;
+const describeLimitPause = "GitLab's limit of requests is reached. Reviewonator waits a minute and then goes on by itself.";
+const describeLastingLimit = "GitLab's limit of requests is reached, and waiting for it did not help. Try again in a few minutes.";
+
 // The first GitLab whose API publishes a review with a summary and a change request in one call.
 const firstVersionWithReviews = [19, 2] as const;
 
@@ -144,6 +151,11 @@ type MergeRequestTarget = GitLabProject & { iid: number };
 export class GitLabClient implements ReviewHost, HostReader {
   readonly name = "GitLab";
   private readonly hiddenCredentials: Record<string, undefined>;
+  /** The minute this client is waiting for GitLab's limit of requests, shared by every request refused with it. */
+  private limitWait: Promise<void> | undefined;
+  /** How many such minutes have started, so a caller can tell whether one has passed since it looked. */
+  private limitWaits = 0;
+  private readonly waitListeners: Array<(reason: string | undefined) => void> = [];
 
   /**
    * `host` is the server's name as `glab` knows it, such as `gitlab.com`: without a port, which glab refuses in
@@ -158,12 +170,19 @@ export class GitLabClient implements ReviewHost, HostReader {
     private readonly runner: CommandRunner,
     private readonly host: string,
     env: Record<string, string | undefined> = process.env,
+    /** Lets a minute pass. A test gives its own, so it does not wait. */
+    private readonly pause: (milliseconds: number) => Promise<void> = (milliseconds) =>
+      new Promise((resolve) => setTimeout(resolve, milliseconds)),
   ) {
     const defaultHost = (env.GITLAB_HOST || env.GITLAB_URI || env.GL_HOST || "gitlab.com")
       .trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[:/].*$/, "");
     this.hiddenCredentials = host.toLowerCase() === defaultHost
       ? {}
       : Object.fromEntries(credentialVariables.map((name) => [name, undefined]));
+  }
+
+  onWaiting(listener: (reason: string | undefined) => void): void {
+    this.waitListeners.push(listener);
   }
 
   async verifyPrerequisites(): Promise<void> {
@@ -253,9 +272,10 @@ export class GitLabClient implements ReviewHost, HostReader {
       body: { note: neutralizeQuickActions(comment.body), position: toPosition(patch, refs, comment) },
     }));
 
-    const { created, refusal } = await this.saveDrafts(endpoint, drafts);
+    const { created, refusal, overLimit } = await this.saveDrafts(endpoint, drafts);
     if (refusal) {
-      const left = await this.deleteDrafts(endpoint, created);
+      // The comments already waited two minutes for a limit that did not pass; the cleanup does not wait again.
+      const left = await this.deleteDrafts(endpoint, created, !overLimit);
       throw new Error(`${refusal}${describeLeftDrafts(left)}`);
     }
     // GitLab publishes every draft the user has, so one written in GitLab in the meantime would go out too.
@@ -270,29 +290,31 @@ export class GitLabClient implements ReviewHost, HostReader {
 
     const summary = neutralizeQuickActions(request.body);
     const reviewerState = { COMMENT: "reviewed", REQUEST_CHANGES: "requested_changes", APPROVE: undefined }[request.event];
-    const publish = await this.write(`${endpoint}/draft_notes/bulk_publish`, "POST", {
+    const waitsBefore = this.limitWaits;
+    const publishDrafts = () => this.publishDrafts(endpoint, {
       ...(summary.trim() ? { note: summary } : {}),
       ...(reviewerState ? { reviewer_state: reviewerState } : {}),
-    });
-    // GitLab answers an error also after it has published the comments, so only reading back tells what is public.
-    const remaining = await this.loadDraftIds(endpoint).catch(() => undefined);
-    const unpublished = remaining?.filter((id) => created.includes(id)) ?? [];
+    }, created, lastNoteId);
+    let outcome = await publishDrafts();
+    // A refusal for the limit of requests is the one error after which the same publish is sent again, once, and
+    // only with the proof that nothing went out. The minute passes first, unless a check has waited for it since.
+    if (outcome.nothingIsPublic && isRefusedForLimit(outcome.publish)) {
+      if (this.limitWaits === waitsBefore) await this.waitForLimit();
+      outcome = await publishDrafts();
+    }
+    const { publish, remaining, unpublished } = outcome;
     const warnings: string[] = [];
 
     if (publish.exitCode !== 0) {
-      // GitLab publishes the comments one by one and removes the drafts only at the end. Drafts that are all still
-      // there therefore do not prove that nothing went out; only the merge request without a new note does.
-      const nothingIsPublic = remaining !== undefined
-        && unpublished.length === created.length
-        && !(await this.somethingWasPosted(endpoint, lastNoteId));
-      if (nothingIsPublic) {
+      if (outcome.nothingIsPublic) {
         const left = await this.deleteDrafts(endpoint, created);
         throw new Error(`GitLab did not publish the review. ${describeFailure(publish)}${describeLeftDrafts(left)}`);
       }
+      // GitLab's own words here: something may be public, so nothing must read as "try again".
       warnings.push(
         remaining === undefined
-          ? `GitLab reported an error, and Reviewonator could not check what was published: ${describeFailure(publish)} Look at the merge request before you publish again.`
-          : `GitLab reported an error while it published the review: ${describeFailure(publish)}`,
+          ? `GitLab reported an error, and Reviewonator could not check what was published: ${whatGlabSaid(publish)} Look at the merge request before you publish again.`
+          : `GitLab reported an error while it published the review: ${whatGlabSaid(publish)}`,
       );
       if (unpublished.length > 0) {
         warnings.push(
@@ -495,9 +517,10 @@ export class GitLabClient implements ReviewHost, HostReader {
   private async saveDrafts(
     endpoint: string,
     drafts: Array<{ location: string; body: unknown }>,
-  ): Promise<{ created: number[]; refusal?: string }> {
+  ): Promise<{ created: number[]; refusal?: string; overLimit: boolean }> {
     const created: number[] = [];
     const refusals: string[] = [];
+    let overLimit = false;
     let next = 0;
     const saveNext = async (): Promise<void> => {
       while (refusals.length === 0 && next < drafts.length) {
@@ -506,7 +529,12 @@ export class GitLabClient implements ReviewHost, HostReader {
         const result = await this.write(`${endpoint}/draft_notes`, "POST", draft.body);
         const saved = result.exitCode === 0 ? draftNoteSchema.safeParse(parseJson(result.stdout)) : undefined;
         if (!saved?.success) {
-          refusals[index] = `GitLab rejected the comment on ${draft.location}. ${describeFailure(result)}`;
+          // A comment GitLab did not take for its limit of requests has nothing wrong with it.
+          const limited = isRefusedForLimit(result);
+          overLimit ||= limited;
+          refusals[index] = limited
+            ? `The review was not published. ${describeFailure(result)}`
+            : `GitLab rejected the comment on ${draft.location}. ${describeFailure(result)}`;
           continue;
         }
         created.push(saved.data.id);
@@ -517,7 +545,7 @@ export class GitLabClient implements ReviewHost, HostReader {
       }
     };
     await Promise.all(Array.from({ length: Math.min(draftsSavedAtOnce, drafts.length) }, saveNext));
-    return { created, refusal: refusals.find((refusal) => refusal !== undefined) };
+    return { created, refusal: refusals.find((refusal) => refusal !== undefined), overLimit };
   }
 
   /** The user's own draft comments on the merge request. GitLab shows nobody else's. */
@@ -527,13 +555,37 @@ export class GitLabClient implements ReviewHost, HostReader {
   }
 
   /** Deletes the drafts this review created and returns the ones GitLab would not delete. */
-  private async deleteDrafts(endpoint: string, ids: number[]): Promise<number[]> {
+  private async deleteDrafts(endpoint: string, ids: number[], waitsForLimit = true): Promise<number[]> {
     const left: number[] = [];
+    let overLimit = false;
     for (const id of ids) {
-      const result = await this.write(`${endpoint}/draft_notes/${id}`, "DELETE");
-      if (result.exitCode !== 0) left.push(id);
+      // Once GitLab has refused a removal for its limit of requests, the next one would only be refused too.
+      const result: CommandResult | undefined = overLimit
+        ? undefined
+        : await this.write(`${endpoint}/draft_notes/${id}`, "DELETE", undefined, waitsForLimit);
+      if (result?.exitCode === 0) continue;
+      left.push(id);
+      overLimit ||= result !== undefined && isRefusedForLimit(result);
     }
     return left;
+  }
+
+  /**
+   * Asks GitLab to publish the drafts and reads back what became of them. GitLab answers an error also after it
+   * has published the comments, so only reading back tells what is public.
+   */
+  private async publishDrafts(endpoint: string, body: unknown, created: number[], lastNoteId: number) {
+    // The one request that is never sent again on a refusal alone: it makes the review public.
+    const publish = await this.write(`${endpoint}/draft_notes/bulk_publish`, "POST", body, false);
+    const remaining = await this.loadDraftIds(endpoint).catch(() => undefined);
+    const unpublished = remaining?.filter((id) => created.includes(id)) ?? [];
+    // GitLab publishes the comments one by one and removes the drafts only at the end. Drafts that are all still
+    // there therefore do not prove that nothing went out; only the merge request without a new note does.
+    const nothingIsPublic = publish.exitCode !== 0
+      && remaining !== undefined
+      && unpublished.length === created.length
+      && !(await this.somethingWasPosted(endpoint, lastNoteId));
+    return { publish, remaining, unpublished, nothingIsPublic };
   }
 
   /**
@@ -628,21 +680,47 @@ export class GitLabClient implements ReviewHost, HostReader {
    * A request that changes something on GitLab. A command that cannot even run counts as refused,
    * so publishing never throws once something may be public.
    */
-  private write(endpoint: string, method: string, body?: unknown): Promise<CommandResult> {
-    return this.callApi(endpoint, ["--method", method], body).catch((error: unknown) => ({
+  private write(endpoint: string, method: string, body?: unknown, waitsForLimit = true): Promise<CommandResult> {
+    return this.callApi(endpoint, ["--method", method], body, waitsForLimit).catch((error: unknown) => ({
       stdout: "",
       stderr: error instanceof Error ? error.message : String(error),
       exitCode: 1,
     }));
   }
 
-  private callApi(endpoint: string, flags: string[] = [], body?: unknown): Promise<CommandResult> {
+  /**
+   * A request to GitLab's API. One that GitLab refuses for its limit of requests waits a minute and is sent again:
+   * `glab api` gives such a refusal back at once, where glab's own commands, such as `glab mr diff`, wait for the
+   * limit themselves. GitLab checks its limits before it does what a request asks.
+   */
+  private async callApi(endpoint: string, flags: string[] = [], body?: unknown, waitsForLimit = true): Promise<CommandResult> {
     // Without the header an older glab does not say that the body is JSON, and GitLab then ignores every field in it.
     const input = body !== undefined ? ["--input", "-", "--header", "Content-Type: application/json"] : [];
-    return this.glab(
-      ["api", endpoint, "--hostname", this.host, ...flags, ...input],
-      body !== undefined ? JSON.stringify(body) : undefined,
-    );
+    for (let pauses = 0; ; pauses += 1) {
+      const result = await this.glab(
+        ["api", endpoint, "--hostname", this.host, ...flags, ...input],
+        body !== undefined ? JSON.stringify(body) : undefined,
+      );
+      if (!waitsForLimit || pauses === limitPauses || !isRefusedForLimit(result)) return result;
+      await this.waitForLimit();
+    }
+  }
+
+  /** Lets the minute of GitLab's limit pass. Requests that were refused together wait for the same minute. */
+  private waitForLimit(): Promise<void> {
+    if (!this.limitWait) {
+      this.limitWaits += 1;
+      this.tellWaiting(describeLimitPause);
+      this.limitWait = this.pause(limitPause).finally(() => {
+        this.limitWait = undefined;
+        this.tellWaiting(undefined);
+      });
+    }
+    return this.limitWait;
+  }
+
+  private tellWaiting(reason: string | undefined): void {
+    for (const listener of this.waitListeners) listener(reason);
   }
 
   private glab(args: string[], input?: string, options: RunOptions = {}): Promise<CommandResult> {
@@ -753,7 +831,17 @@ function isNotFound(result: CommandResult): boolean {
   return /HTTP 404/.test(result.stderr);
 }
 
-/** What `glab` said went wrong, without its own name in front. */
+/** GitLab answers 429 to a request over one of its limits; `glab api` prints the status, as for 404 above. */
+function isRefusedForLimit(result: CommandResult): boolean {
+  return result.exitCode !== 0 && /HTTP 429/.test(result.stderr);
+}
+
+/** What went wrong, in words for the person. A request reaches this refused for the limit only after it waited. */
 function describeFailure(result: CommandResult): string {
+  return isRefusedForLimit(result) ? describeLastingLimit : whatGlabSaid(result);
+}
+
+/** What `glab` said went wrong, without its own name in front. */
+function whatGlabSaid(result: CommandResult): string {
   return (result.stderr.trim() || result.stdout.trim()).replace(/^glab: /, "");
 }
