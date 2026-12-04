@@ -182,6 +182,20 @@ describe("Reviewonator CLI end-to-end", () => {
     expect(Date.now() - started).toBeLessThan(3_000);
   }, 15_000);
 
+  it("gives the diff both sides of each changed file, the old one as it was at the base", async () => {
+    const process = await startReviewonator();
+    const { baseUrl, token } = await process.ready;
+
+    for (const [path, name] of [["src/payments/retry.ts", "retry"], ["src/config.ts", "config"]]) {
+      const context = await (await authenticatedFetch(baseUrl, token, `/api/file-context?path=${encodeURIComponent(path)}`)).json();
+      expect(context.oldContent).toBe(await readFile(join(fixtureDir, `${name}.old.txt`), "utf8"));
+      expect(context.newContent).toBe(await readFile(join(fixtureDir, `${name}.new.txt`), "utf8"));
+    }
+
+    await authenticatedFetch(baseUrl, token, "/api/cancel", { method: "POST", body: "{}" });
+    await waitForExit(process.child);
+  }, 15_000);
+
   it("returns human revision requests to the AI agent as structured JSON", async () => {
     const process = await startReviewonator();
     const { baseUrl, token } = await process.ready;

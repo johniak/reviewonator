@@ -1,0 +1,83 @@
+{
+  "version": 2,
+  "prUrl": "https://github.com/acme/widgets/pull/42",
+  "languages": {
+    "comments": "English",
+    "reviewerNotes": "Polish"
+  },
+  "summary": "",
+  "recommendation": "REQUEST_CHANGES",
+  "briefing": {
+    "ticket": {
+      "key": "ACME-142",
+      "title": "Retry card payments after provider timeouts",
+      "url": "https://github.com/acme/widgets/issues/142",
+      "author": "mona"
+    },
+    "text": "Ticket prosi, żeby płatność po timeoucie u dostawcy była ponawiana, zamiast od razu kończyć się błędem. PR dodaje ponawianie w retry.ts i dwie nowe opcje w konfiguracji. Rozjazd: ticket wymaga limitu prób, a pętla w retry.ts może ponawiać bez końca."
+  },
+  "userThreads": [
+    {
+      "id": "U1",
+      "path": "src/payments/retry.ts",
+      "line": 8,
+      "side": "RIGHT",
+      "messages": [
+        {
+          "id": "U1-M1",
+          "author": "user",
+          "body": "Does the worker have its own deadline, or can this loop run forever?"
+        },
+        {
+          "id": "U1-M2",
+          "author": "agent",
+          "body": "Nothing in `charge` or its callers sets a deadline. If the provider keeps timing out, the loop never ends."
+        }
+      ]
+    }
+  ],
+  "comments": [
+    {
+      "id": "S1",
+      "type": "line",
+      "severity": "bug",
+      "path": "src/payments/retry.ts",
+      "line": 9,
+      "side": "RIGHT",
+      "body": "A timeout does not prove that the provider rejected the charge. Retrying without a stable idempotency key can charge the customer twice. Reuse the first attempt's key:\n\n```suggestion\n        return await provider.charge(payment, { idempotencyKey: payment.id });\n```",
+      "reviewerExplanation": "Co: Każda próba musi wysłać ten sam klucz idempotencji. Dlaczego: Timeout może przyjść już po przyjęciu płatności przez dostawcę, więc ponowienie bez klucza może obciążyć klienta drugi raz.",
+      "discussion": [
+        {
+          "id": "S1-M1",
+          "author": "user",
+          "body": "Does the retry reuse the idempotency key from the first attempt?"
+        },
+        {
+          "id": "S1-M2",
+          "author": "agent",
+          "body": "No. Each retry calls `provider.charge` with a fresh request, so after a timeout the provider sees two separate charges. Passing the first attempt's key makes the retry safe."
+        }
+      ]
+    },
+    {
+      "id": "S2",
+      "type": "line",
+      "severity": "warning",
+      "path": "src/payments/retry.ts",
+      "line": 8,
+      "side": "RIGHT",
+      "body": "This loop has no upper bound. A provider that keeps timing out will hold the worker forever. Add the attempt limit from ACME-142 and surface the final failure.",
+      "reviewerExplanation": "Co: Pętla ponowień potrzebuje limitu prób. Dlaczego: Ticket wprost go wymaga, a bez niego trwała awaria dostawcy zablokuje workera na zawsze."
+    },
+    {
+      "id": "S3",
+      "type": "line",
+      "severity": "nit",
+      "path": "src/config.ts",
+      "line": 4,
+      "side": "RIGHT",
+      "body": "`retryEnabled` is never read, so turning it off changes nothing. Use it in `charge` or drop it.",
+      "reviewerExplanation": "Co: Opcja retryEnabled nie jest nigdzie używana. Dlaczego: Ktoś wyłączy ponawianie w konfiguracji i będzie zaskoczony, że dalej działa."
+    }
+  ]
+}

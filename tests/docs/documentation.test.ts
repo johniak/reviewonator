@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { reviewDocumentSchema, validateReviewLocations } from "../../src/domain/review";
 
 const overviewAsset = "docs/assets/reviewonator-overview.png";
 const discussionAsset = "docs/assets/pr-discussion.png";
@@ -219,5 +220,23 @@ describe("project documentation", () => {
     expect(image.readUInt32BE(16)).toBe(1920);
     expect(image.readUInt32BE(20)).toBe(1080);
     expect(image.length).toBeGreaterThan(20_000);
+  });
+});
+
+describe("the scene of the screenshots", () => {
+  it("is a review that still opens on the sample pull request of the e2e fixtures", () => {
+    const review = reviewDocumentSchema.parse(JSON.parse(readFileSync("docs/assets/screenshots.review.json", "utf8")));
+
+    expect(() => validateReviewLocations(review, readFileSync("tests/e2e/fixtures/pr.patch", "utf8"))).not.toThrow();
+    expect(review.prUrl).toBe(JSON.parse(readFileSync("tests/e2e/fixtures/pr.json", "utf8")).url);
+  });
+
+  it("is described in CLAUDE.md, so a change to the workspace retakes the screenshots of the same scene", () => {
+    const guide = readFileSync("CLAUDE.md", "utf8");
+
+    expect(guide).toContain("docs/assets/screenshots.review.json");
+    for (const asset of [mainAsset, liveDiscussionAsset, discussionAsset, overviewAsset]) {
+      expect(guide).toContain(asset.replace("docs/assets/", ""));
+    }
   });
 });

@@ -80,10 +80,9 @@ case "$1" in
       *"/git/blobs/2222222"*) cat "$FIXTURE_DIR/retry.new.txt" ;;
       *"/git/blobs/3333333"*) cat "$FIXTURE_DIR/config.old.txt" ;;
       *"/git/blobs/4444444"*) cat "$FIXTURE_DIR/config.new.txt" ;;
-      *"/contents/src%2Fpayments%2Fretry.ts?ref=base-sha"*) cat "$FIXTURE_DIR/retry.old.txt" ;;
-      *"/contents/src%2Fpayments%2Fretry.ts?ref=head-sha"*) cat "$FIXTURE_DIR/retry.new.txt" ;;
-      *"/contents/src%2Fconfig.ts?ref=base-sha"*) cat "$FIXTURE_DIR/config.old.txt" ;;
-      *"/contents/src%2Fconfig.ts?ref=head-sha"*) cat "$FIXTURE_DIR/config.new.txt" ;;
+      *"/contents/src/payments/retry.ts?ref=base-sha"*) cat "$FIXTURE_DIR/retry.old.txt" ;;
+      *"/contents/src/config.ts?ref=base-sha"*) cat "$FIXTURE_DIR/config.old.txt" ;;
+      *"/contents/src/config.ts?ref=head-sha"*) cat "$FIXTURE_DIR/config.new.txt" ;;
       *"repos/johniak/reviewonator/releases/latest"*)
         if [ "${REVIEWONATOR_TEST_SLOW_RELEASE:-}" = "1" ]; then exec sleep 30; fi
         printf '%s\n' "v99.0.0"

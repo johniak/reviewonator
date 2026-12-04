@@ -95,6 +95,26 @@ The lines starting with `Review language configuration:` and `Review mode config
 
 The left panel (`NavigationPanel`, `.navigation-panel`) has two tabs: Comments (`MyCommentNavigation`, `ReviewFindingNavigation`) and Files (`FileNavigation`, the commits). Both tab panels stay in the page and the closed one is `hidden`, so the file filter survives a switch; `App` picks the starting tab when the session loads, Comments when the review has findings or user threads and Files otherwise, and never switches it afterwards. A `.navigation-tabpanel` is a grid of `.navigation-section`s with rows of `minmax(0, max-content)`: a section is as tall as its content, and when they do not all fit, the long ones share the height in equal parts and each list scrolls under its own heading. Below 1024px the panel scrolls as one page instead. `NavigationPanel` ends each list that does not fit in the middle of a row (`halfRowCut`), with a `max-height` it works out again when a tab is shown, the panel changes size, or its lists change, so the cut row shows that the list scrolls. On a tab switch that happens in a layout effect, before `FileNavigation` scrolls its open file into view, or the row it scrolled to would be cut off. A closed tab and a folded list (`FoldingHeading`) keep their element with `hidden`; the global `[hidden]` rule is what hides it, because every list sets its own `display`.
 
+### Screenshots
+
+`README.md` and `docs/features.md` show four screenshots from `docs/assets`. A change to what the workspace looks like retakes them in the same change, and each must keep showing what it showed before: the same pull request, the same review, the same moment. Only the interface may differ.
+
+The scene is the sample pull request of the e2e fixtures with the review in `docs/assets/screenshots.review.json`:
+
+1. Copy `tests/e2e/fixtures` to the scratchpad and, in the copy of `pr.json`, make `hubot` the author of the second commit.
+2. Run `bun run build:web`, then `bun src/cli.ts https://github.com/acme/widgets/pull/42 --review-file docs/assets/screenshots.review.json --live --no-open` with the copied fixtures first on `PATH` (they hold the fake `gh`), `REVIEWONATOR_STATE_DIR` and `REVIEWONATOR_CONFIG_DIR` in the scratchpad, and `REVIEWONATOR_NO_UPDATE_CHECK=1`.
+3. Add the reviewer's own comment: `POST /api/comments` with the session token and `{"path":"src/config.ts","line":3,"side":"RIGHT","body":"250 ms is shorter than the provider's own retry window. Please use at least 2 s."}`.
+4. Open the page in headless Chrome at 1920×1080, device scale 1, `prefers-color-scheme: light`, and wait a few seconds, until the diff has its file contents ("Expandable context").
+
+The four screenshots, in this order, because the last one changes the session:
+
+- `reviewonator-diff.png`: the page as it loads.
+- `live-finding-discussion.png`: the diff scrolled to 120px above finding S1 (`#review-comment-S1`), so its private discussion is in view.
+- `pr-discussion.png`: the page as it loads, with the discussion tab of the right panel open.
+- `reviewonator-overview.png`: S1 and S2 included, the publish dialog open, its confirmation ticked, and nothing focused.
+
+Look at each new image next to the old one before replacing it. `tests/docs` checks that the review still opens on the fixture's patch; `tests/e2e/cli.test.ts` checks that the fake `gh` gives the diff the real contents of both files, without which the diff of the scene is wrong.
+
 ### Build pipeline
 
 `vite build` (root `web/`, `vite-plugin-singlefile`) emits one `web-dist/index.html`; `scripts/prepare-web.ts` copies it to `index.txt`; `src/cli.ts` imports that file as text. `bun build --compile` then produces a single self-contained executable with the UI embedded. `web-dist/` and `dist/` are gitignored, so a fresh clone cannot run the CLI until `build:web` has run.
