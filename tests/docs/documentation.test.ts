@@ -23,6 +23,7 @@ describe("project documentation", () => {
     expect(guide).toContain("Reviewonator names the author of the pull request, everyone else who authored its commits, and the author of the ticket.");
     expect(guide).toContain("**Viewed** is the same per-user flag as on GitHub");
     expect(guide).toContain("the left sidebar keeps **My comments** and **Review findings** in view");
+    expect(guide).toContain("every list scrolls on its own and ends in the middle of a row when there is more below");
     expect(guide).toContain("Each file shows how many findings it has, in the colour of the most severe one");
     expect(guide).toContain("Comment**, **Approve**, or **Request changes");
     expect(guide).toContain("assets/pr-discussion.png");

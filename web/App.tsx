@@ -27,6 +27,7 @@ import { FoldingHeading } from "./components/FoldingHeading";
 import { PublishDialog } from "./components/PublishDialog";
 import { PullRequestDiscussion } from "./components/PullRequestDiscussion";
 import { MyCommentNavigation } from "./components/MyCommentNavigation";
+import { NavigationPanel } from "./components/NavigationPanel";
 import { MarkdownText } from "./components/MarkdownText";
 import { PrBriefing, PrBriefingPending, pullRequestPeople } from "./components/PrBriefing";
 import { commentCardId, ReviewCommentCard } from "./components/ReviewCommentCard";
@@ -588,7 +589,7 @@ export function App() {
       </header>
 
       <div className="workspace">
-        <aside className="navigation-panel">
+        <NavigationPanel>
           <FileNavigation
             files={pullRequest.files}
             changedFiles={pullRequest.changedFiles}
@@ -640,7 +641,7 @@ export function App() {
               ))}
             </div>
           </section>
-        </aside>
+        </NavigationPanel>
 
         <main className="review-canvas">
           {!review.briefing && reviewing && <PrBriefingPending />}
