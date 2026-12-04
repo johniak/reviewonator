@@ -35,7 +35,7 @@ export function MyCommentNavigation({
 }: Props) {
   const total = threads.length + drafts.length;
   return (
-    <>
+    <section className="navigation-section">
       <div className="panel-section-heading my-comments-heading">
         <span><MessagesSquare size={15} /> My comments</span>
         <strong>{total}</strong>
@@ -88,7 +88,7 @@ export function MyCommentNavigation({
           </>
         )}
       </nav>
-    </>
+    </section>
   );
 }
 

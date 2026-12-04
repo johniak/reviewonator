@@ -22,13 +22,21 @@ export function ReviewFindingNavigation({
   revisionMessages,
   onSelect,
 }: Props) {
+  const included = comments.filter((comment) => selectedIds.has(comment.id)).length;
+  const rejected = comments.filter((comment) => rejectedIds.has(comment.id)).length;
   return (
-    <>
+    <section className="navigation-section">
       <div className="panel-section-heading findings-heading">
         <span><MessagesSquare size={15} /> Review findings</span>
         {/* While the AI reviews, an empty list is not yet a count of zero findings. */}
         {!(reviewing && comments.length === 0) && <strong>{comments.length}</strong>}
       </div>
+      {/* Outside the list, so the count of what is left to decide stays in view while the list scrolls. */}
+      {comments.length > 0 && (
+        <p className="finding-progress">
+          {comments.length - included - rejected} pending · {included} included · {rejected} rejected
+        </p>
+      )}
       <nav className="finding-list" aria-label="Review findings">
         {comments.length === 0 && !reviewing && <p>No actionable findings.</p>}
         {comments.map((comment) => {
@@ -75,7 +83,7 @@ export function ReviewFindingNavigation({
           </p>
         )}
       </nav>
-    </>
+    </section>
   );
 }
 

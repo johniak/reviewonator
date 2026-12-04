@@ -2,6 +2,13 @@
 
 Each release's notes on GitHub come from its section below. Releases before 0.11.0 are listed on the [releases page](https://github.com/johniak/reviewonator/releases).
 
+## Unreleased
+
+### Changed
+
+- In a pull request with many files, the long file list no longer pushes **My comments** and **Review findings** out of view. Every list in the left sidebar scrolls on its own and they share its height, a click on **Files changed** folds the files away, and **Commits** start folded.
+- Each file in the sidebar shows how many findings it has, in the colour of the most severe one, and a list of eight or more files can be narrowed to the files with findings. **Review findings** counts how many are pending, included, and rejected.
+
 ## 0.15.0 - 2026-12-01
 
 ### Added

@@ -111,4 +111,33 @@ describe("ReviewFindingNavigation", () => {
     expect(screen.queryByText("AI working")).not.toBeInTheDocument();
     expect(screen.getByText("Findings arrive when the AI finishes its review")).toBeVisible();
   });
+
+  it("says above the list how many findings are pending, included, and rejected", () => {
+    const third = { ...review.comments[0], id: "S2" };
+    render(<ReviewFindingNavigation
+      comments={[...review.comments, third]}
+      activeCommentId={null}
+      selectedIds={new Set(["S1"])}
+      rejectedIds={new Set(["G1"])}
+      revisionMessages={{}}
+      onSelect={() => {}}
+    />);
+
+    expect(screen.getByText("1 pending · 1 included · 1 rejected")).toBeVisible();
+    expect(screen.getByRole("navigation", { name: "Review findings" })).not.toHaveTextContent("pending ·");
+  });
+
+  it("counts nothing while there are no findings", () => {
+    render(<ReviewFindingNavigation
+      comments={[]}
+      activeCommentId={null}
+      selectedIds={new Set()}
+      rejectedIds={new Set()}
+      revisionMessages={{}}
+      onSelect={() => {}}
+    />);
+
+    expect(screen.queryByText(/pending ·/)).not.toBeInTheDocument();
+    expect(screen.getByText("No actionable findings.")).toBeVisible();
+  });
 });

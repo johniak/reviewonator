@@ -5,7 +5,6 @@ import {
   CircleX,
   CircleDot,
   ExternalLink,
-  FileDiff,
   GitCommitHorizontal,
   GitPullRequest,
   LoaderCircle,
@@ -23,6 +22,8 @@ import type { CommentEdit, ReviewComment, ReviewEvent, RevisionRequest } from ".
 import type { UpdateNotice } from "../src/domain/update";
 import { api } from "./api";
 import { DiffPanel, fileSectionId } from "./components/DiffPanel";
+import { FileNavigation } from "./components/FileNavigation";
+import { FoldingHeading } from "./components/FoldingHeading";
 import { PublishDialog } from "./components/PublishDialog";
 import { PullRequestDiscussion } from "./components/PullRequestDiscussion";
 import { MyCommentNavigation } from "./components/MyCommentNavigation";
@@ -81,6 +82,7 @@ export function App() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [completion, setCompletion] = useState<Completion | null>(null);
   const [viewedPaths, setViewedPaths] = useState<Set<string>>(new Set());
+  const [commitsOpen, setCommitsOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<"review" | "discussion">("review");
   const [themePreference, resolvedTheme, setThemePreference] = useTheme();
   const [palette, setPalette] = usePalette();
@@ -310,7 +312,6 @@ export function App() {
   const publishBody = buildPublishBody(review.summary, selectedComments);
 
   const canMarkViewed = !session.unsupported.includes("viewedFiles");
-  const viewedCount = pullRequest.files.filter((file) => viewedPaths.has(file.path)).length;
 
   function setBriefingCollapsed(collapsed: boolean) {
     const others = collapsedBriefings.filter((url) => url !== review.prUrl);
@@ -588,37 +589,15 @@ export function App() {
 
       <div className="workspace">
         <aside className="navigation-panel">
-          <div className="panel-section-heading">
-            <span><FileDiff size={15} /> Files changed</span>
-            <strong>{canMarkViewed ? `${viewedCount} / ${pullRequest.changedFiles} viewed` : pullRequest.changedFiles}</strong>
-          </div>
-          <nav className="file-list" aria-label="Changed files">
-            {pullRequest.files.map((file) => {
-              const path = describeFilePath(file.path);
-              return (
-                <button
-                  type="button"
-                  key={file.path}
-                  className={[
-                    activePath === file.path ? "active" : "",
-                    viewedPaths.has(file.path) ? "viewed" : "",
-                  ].filter(Boolean).join(" ")}
-                  aria-label={`Open ${file.path}`}
-                  title={file.path}
-                  onClick={() => selectFile(file.path)}
-                >
-                  <span className="file-identity">
-                    <strong>{path.name}</strong>
-                    <span>{path.directory}</span>
-                  </span>
-                  <small className="file-changes">
-                    {viewedPaths.has(file.path) && <CheckCircle2 className="file-viewed-mark" aria-hidden="true" size={13} />}
-                    <b>+{file.additions}</b><i>−{file.deletions}</i>
-                  </small>
-                </button>
-              );
-            })}
-          </nav>
+          <FileNavigation
+            files={pullRequest.files}
+            changedFiles={pullRequest.changedFiles}
+            comments={comments}
+            activePath={activePath}
+            viewedPaths={viewedPaths}
+            canMarkViewed={canMarkViewed}
+            onSelect={selectFile}
+          />
 
           <MyCommentNavigation
             threads={userThreads}
@@ -641,19 +620,26 @@ export function App() {
             onSelect={selectComment}
           />
 
-          <div className="panel-section-heading commits-heading">
-            <span><GitCommitHorizontal size={15} /> Commits</span>
-            <strong>{pullRequest.commits.length}</strong>
-          </div>
-          <div className="commit-list">
-            {pullRequest.commits.map((commit) => (
-              <a key={commit.oid} href={session.commitUrls[commit.oid]} target="_blank" rel="noreferrer">
-                <CircleDot size={13} />
-                <span><strong>{commit.messageHeadline}</strong><small>{commit.oid.slice(0, 7)}</small></span>
-                <ExternalLink size={12} />
-              </a>
-            ))}
-          </div>
+          <section className="navigation-section">
+            <FoldingHeading
+              open={commitsOpen}
+              controls="commit-list"
+              onToggle={() => setCommitsOpen(!commitsOpen)}
+              className="commits-heading"
+              count={pullRequest.commits.length}
+            >
+              <GitCommitHorizontal size={15} /> Commits
+            </FoldingHeading>
+            <div className="commit-list" id="commit-list" hidden={!commitsOpen}>
+              {pullRequest.commits.map((commit) => (
+                <a key={commit.oid} href={session.commitUrls[commit.oid]} target="_blank" rel="noreferrer">
+                  <CircleDot size={13} />
+                  <span><strong>{commit.messageHeadline}</strong><small>{commit.oid.slice(0, 7)}</small></span>
+                  <ExternalLink size={12} />
+                </a>
+              ))}
+            </div>
+          </section>
         </aside>
 
         <main className="review-canvas">
@@ -830,17 +816,6 @@ export function buildPublishBody(summary: string, selectedComments: SessionSnaps
     .map((comment) => `- ${comment.severity ? `**${capitalize(comment.severity)}:** ` : ""}${comment.body}`)
     .join("\n")}`;
   return [summary, comments].filter(Boolean).join("\n\n");
-}
-
-export function describeFilePath(path: string): { name: string; directory: string } {
-  const parts = path.split("/");
-  const name = parts.pop() || path;
-  const parentParts = parts.length > 2 ? parts.slice(-2) : parts;
-  const directory = parentParts.join("/");
-  return {
-    name,
-    directory: parts.length > 2 ? `…/${directory}` : directory || "Repository root",
-  };
 }
 
 export function lineCommentDraftKey(location: LineCommentLocation): string {

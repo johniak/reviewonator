@@ -11,7 +11,7 @@ import type { LoadedPullRequest, PublishedReview, ReviewHost } from "../../src/h
 import { createApp } from "../../src/server/app";
 import { FilePreferenceStore } from "../../src/server/preferences";
 import { ReviewSession } from "../../src/server/session";
-import { App, buildPublishBody, CompletionScreen, describeFilePath } from "../../web/App";
+import { App, buildPublishBody, CompletionScreen } from "../../web/App";
 import { discussion, patch, pullRequest, review, userThread } from "../fixtures";
 import { closePage, indexHtml, openPage } from "./page";
 
@@ -54,23 +54,31 @@ afterEach(() => {
 });
 
 describe("navigation panel layout", () => {
-  it("sizes every navigation list to the panel instead of its longest entry", () => {
-    const styles = readFileSync("web/styles.css", "utf8");
-    const rule = styles.match(/\n\.file-list, \.my-comment-list, \.finding-list, \.commit-list \{([^}]*)\}/)?.[1];
+  const styles = readFileSync("web/styles.css", "utf8");
+  /** The declarations of a rule outside every media query. */
+  function rule(selector: string): string | undefined {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return styles.match(new RegExp(`\\n${escaped} \\{([^}]*)\\}`))?.[1];
+  }
 
-    expect(rule).toContain("grid-template-columns: minmax(0, 1fr)");
+  it("sizes every navigation list to the panel instead of its longest entry", () => {
+    expect(rule(".file-list, .my-comment-list, .finding-list, .commit-list")).toContain("grid-template-columns: minmax(0, 1fr)");
+  });
+
+  it("shares the height of the panel between its sections instead of scrolling them as one page", () => {
+    expect(rule(".navigation-panel")).toContain("grid-auto-rows: minmax(0, max-content)");
+  });
+
+  it("scrolls each list of the panel on its own, under a heading that stays in view", () => {
+    expect(rule(".navigation-section > :is(.file-list, .my-comment-list, .finding-list, .commit-list)")).toContain("overflow-y: auto");
+  });
+
+  it("takes a folded list out of the layout, although every list sets its own display", () => {
+    expect(rule("[hidden]")).toContain("display: none !important");
   });
 });
 
 describe("GitHub review body", () => {
-  it("shows a filename with the useful end of its parent path", () => {
-    expect(describeFilePath("packages/web/src/components/review/FileCard.tsx")).toEqual({
-      name: "FileCard.tsx",
-      directory: "…/components/review",
-    });
-    expect(describeFilePath("README.md")).toEqual({ name: "README.md", directory: "Repository root" });
-  });
-
   it("includes canonical general comments without private reviewer explanations", () => {
     const body = buildPublishBody(review.summary, review.comments);
 
@@ -114,6 +122,32 @@ describe("GitHub review body", () => {
       pullRequest.url,
     );
     expect(screen.getByRole("tab", { name: "PR discussion 3" })).toBeVisible();
+  });
+
+  it("says on a file in the navigation how many findings wait in it", async () => {
+    serveSession(new ReviewSession(pullRequest, patch, review, new AppGateway(), discussion));
+
+    render(createElement(App));
+
+    expect(await screen.findByRole("button", { name: "Open src/example.ts" })).toHaveAccessibleDescription("1 finding");
+    expect(screen.getByText("2 pending · 0 included · 0 rejected")).toBeVisible();
+  });
+
+  it("keeps the commits folded under their count until they are asked for", async () => {
+    serveSession(new ReviewSession(pullRequest, patch, review, new AppGateway(), discussion));
+
+    render(createElement(App));
+
+    const commits = await screen.findByRole("button", { name: "Commits" });
+    expect(commits).toHaveAttribute("aria-expanded", "false");
+    expect(commits.closest(".panel-section-heading")?.querySelector("strong")).toHaveTextContent(/^1$/);
+    expect(screen.queryByRole("link", { name: /Return the correct answer/ })).not.toBeInTheDocument();
+
+    fireEvent.click(commits);
+
+    expect(commits).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: /Return the correct answer/ }))
+      .toHaveAttribute("href", "https://github.com/acme/widgets/commit/head-sha");
   });
 
   it("shows the update notice from the server and dismisses it", async () => {
