@@ -519,10 +519,18 @@ textarea:focus { border-color: var(--pc-accent); }
 
 /* ---------- Left navigation (on the frame) ---------- */
 
-/* A section is as tall as its content while all of them fit. When they do not, the sections that need
-   more share the height in equal parts, so a long list of files cannot push the findings out of view.
-   The rows fit the panel, so its own scroll only shows where a browser does not hold them to its height. */
+/* The comments and the files each have a tab, so neither list takes room from the other. */
 .navigation-panel {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.navigation-tabs { padding: 0 16px; }
+/* A section of a tab is as tall as its content while all of them fit. When they do not, the sections that
+   need more share the height in equal parts, and each list scrolls under its own heading. The rows fit the
+   tab, so its own scroll only shows where a browser does not hold them to its height. */
+.navigation-tabpanel {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -571,7 +579,7 @@ textarea:focus { border-color: var(--pc-accent); }
 .panel-section-heading span svg { color: var(--pc-fg-muted); }
 .panel-section-heading strong,
 .section-title-row > span,
-.review-panel-tabs button span {
+:is(.review-panel-tabs, .navigation-tabs) button span {
   color: var(--pc-fg-muted);
   font-size: var(--pc-text-small);
   font-weight: 500;
@@ -1043,14 +1051,14 @@ textarea:focus { border-color: var(--pc-accent); }
 /* ---------- Right panel: the proposed review (on the frame) ---------- */
 
 .review-panel { min-height: 0; display: flex; flex-direction: column; }
-.review-panel-tabs {
+.review-panel-tabs, .navigation-tabs {
   flex: 0 0 auto;
   display: flex;
   gap: 16px;
-  padding: 0 20px 0 16px;
   border-bottom: var(--pc-border-width) solid var(--pc-border-default);
 }
-.review-panel-tabs button {
+.review-panel-tabs { padding: 0 20px 0 16px; }
+:is(.review-panel-tabs, .navigation-tabs) button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1064,8 +1072,8 @@ textarea:focus { border-color: var(--pc-accent); }
   font-size: 13px;
   font-weight: 500;
 }
-.review-panel-tabs button:hover { color: var(--pc-fg-default); }
-.review-panel-tabs button.active { color: var(--pc-fg-default); border-bottom-color: var(--pc-accent); font-weight: 600; }
+:is(.review-panel-tabs, .navigation-tabs) button:hover { color: var(--pc-fg-default); }
+:is(.review-panel-tabs, .navigation-tabs) button.active { color: var(--pc-fg-default); border-bottom-color: var(--pc-accent); font-weight: 600; }
 .review-panel-content { min-height: 0; flex: 1; overflow-y: auto; }
 
 .pr-briefing {
@@ -1553,9 +1561,12 @@ a.briefing-ticket:hover { background: var(--pc-bg-hover); border-color: var(--pc
   .app-header { grid-template-columns: auto minmax(0, 1fr); grid-auto-rows: auto; row-gap: 8px; padding: 8px 16px; }
   .header-tools { grid-column: 1 / -1; justify-content: space-between; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
-  /* In one column the panel is a short strip above the diff, and scrolls as one page. */
+  /* In one column the panel is a short strip above the diff, and its open tab scrolls as one page. */
   .navigation-panel { display: block; max-height: 40vh; overflow-y: auto; }
-  .panel-section-heading { position: sticky; top: 0; z-index: 2; background: var(--pc-bg-canvas); }
+  .navigation-tabpanel { display: block; overflow-y: visible; }
+  .navigation-tabs { position: sticky; top: 0; z-index: 3; background: var(--pc-bg-canvas); }
+  /* Under the tabs, which are 40px tall with their border. */
+  .panel-section-heading { position: sticky; top: 40px; z-index: 2; background: var(--pc-bg-canvas); }
   .navigation-section > :is(.file-list, .my-comment-list, .finding-list, .commit-list) { overflow-y: visible; }
   .review-canvas { margin: 0 var(--pc-sheet-inset); max-height: 80vh; }
   .review-panel { margin-top: 8px; }

@@ -125,27 +125,11 @@ describe("FileNavigation", () => {
     expect(file("README.md")).toBeVisible();
   });
 
-  it("folds the list away and keeps the heading with its count", async () => {
-    renderFiles({ viewedPaths: new Set(["README.md"]) });
-    const heading = screen.getByRole("button", { name: "Files changed" });
-    expect(heading).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("1 / 8 viewed")).toBeVisible();
-
-    await userEvent.click(heading);
-
-    expect(heading).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("navigation", { name: "Changed files" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "All 8" })).not.toBeInTheDocument();
-    expect(screen.getByText("1 / 8 viewed")).toBeVisible();
-
-    await userEvent.click(heading);
-
-    expect(screen.getByRole("navigation", { name: "Changed files" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "All 8" })).toBeVisible();
-  });
-
   it("shows which files are viewed, and only a file count on a host without that flag", () => {
     const { rerender, props } = renderFiles({ viewedPaths: new Set(["README.md"]) });
+    expect(screen.getByText("1 / 8 viewed")).toBeVisible();
+    // The list has a tab of its own, so its heading is not a control that folds it.
+    expect(screen.queryByRole("button", { name: "Files changed" })).not.toBeInTheDocument();
     expect(file("README.md")).toHaveClass("viewed");
     expect(file("README.md").querySelector(".file-viewed-mark")).not.toBeNull();
     expect(file("src/ledger/post.ts")).not.toHaveClass("viewed");
@@ -153,16 +137,64 @@ describe("FileNavigation", () => {
     rerender(<FileNavigation {...props} canMarkViewed={false} viewedPaths={new Set()} />);
 
     expect(screen.queryByText(/viewed/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Files changed" }).closest(".panel-section-heading")?.querySelector("strong"))
+    expect(screen.getByText("Files changed").closest(".panel-section-heading")?.querySelector("strong"))
       .toHaveTextContent(/^8$/);
   });
 
-  it("scrolls only its own list to bring the open file into view when another file opens", () => {
-    // The test DOM lays nothing out, so the boxes of a list 100px tall and of a row below its edge are given here.
+  /** The test DOM lays nothing out, so the boxes of a list 100px tall and of a row below its edge are given here. */
+  function layOut() {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const box = this.matches(".file-list") ? { top: 40, bottom: 140 } : { top: 190, bottom: 242 };
       return { ...box, left: 0, right: 0, x: 0, y: box.top, width: 0, height: box.bottom - box.top, toJSON: () => box };
     });
+  }
+
+  it("brings the open file into view when its tab is shown, and not while the tab is hidden", () => {
+    layOut();
+    const { rerender, props } = renderFiles({ activePath: "src/ledger/retry.ts", visible: false });
+    const list = screen.getByRole("navigation", { name: "Changed files" });
+    expect(list.scrollTop).toBe(0);
+
+    rerender(<FileNavigation {...props} visible />);
+
+    expect(list.scrollTop).toBe(102);
+  });
+
+  it("keeps the place of the list when its tab comes back with the same file open", () => {
+    layOut();
+    const { rerender, props } = renderFiles({ activePath: "src/ledger/retry.ts" });
+    const list = screen.getByRole("navigation", { name: "Changed files" });
+    expect(list.scrollTop).toBe(102);
+    // The reviewer scrolls away from the open file, looks at the other tab, and comes back.
+    list.scrollTop = 0;
+
+    rerender(<FileNavigation {...props} visible={false} />);
+    rerender(<FileNavigation {...props} visible />);
+
+    expect(list.scrollTop).toBe(0);
+
+    // Another file that opened meanwhile is brought into view.
+    rerender(<FileNavigation {...props} visible={false} activePath="src/ledger/post.ts" />);
+    expect(list.scrollTop).toBe(0);
+    rerender(<FileNavigation {...props} visible activePath="src/ledger/post.ts" />);
+
+    expect(list.scrollTop).toBe(102);
+  });
+
+  it("brings the open file back into view when the filter that left it out is taken off", async () => {
+    layOut();
+    renderFiles({ activePath: "README.md" });
+    const list = screen.getByRole("navigation", { name: "Changed files" });
+    await userEvent.click(screen.getByRole("button", { name: "With findings 2" }));
+    list.scrollTop = 0;
+
+    await userEvent.click(screen.getByRole("button", { name: "All 8" }));
+
+    expect(list.scrollTop).toBe(102);
+  });
+
+  it("scrolls only its own list to bring the open file into view when another file opens", () => {
+    layOut();
     const pageScroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
     const { rerender, props } = renderFiles();
     const list = screen.getByRole("navigation", { name: "Changed files" });

@@ -81,6 +81,7 @@ describe("a review session of a GitLab merge request", () => {
     expect(screen.getByRole("link", { name: "View merge request on GitLab" })).toHaveAttribute("href", mrUrl);
     expect(screen.getByRole("link", { name: "View merge request on GitLab" })).toHaveTextContent("View MR on GitLab");
     expect(screen.getByRole("region", { name: "About this MR" })).toHaveTextContent("MR by octocat · Commits also by Someone Else");
+    fireEvent.click(screen.getByRole("tab", { name: /^Files/ }));
     fireEvent.click(screen.getByRole("button", { name: "Commits" }));
     expect(screen.getByRole("link", { name: /Explain the answer/ }))
       .toHaveAttribute("href", "https://gitlab.com/acme/platform/widgets/-/commit/head-sha");

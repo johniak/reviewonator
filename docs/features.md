@@ -33,7 +33,7 @@ You can:
 - start your own private discussion with the AI agent on any diff line;
 - tick **Viewed** on files you have understood, so you can move on and come back to the rest.
 
-In a pull request with many files, the left sidebar keeps **My comments** and **Review findings** in view: every list scrolls on its own and ends in the middle of a row when there is more below, and a click on **Files changed** or **Commits** folds that list away. Each file shows how many findings it has, in the colour of the most severe one, and a list of eight or more files can be narrowed to the files with findings.
+The left sidebar has two tabs. **Comments** holds **My comments** and **Review findings**, and **Files** holds the changed files and, folded under their count, the commits. The sidebar opens on **Comments** when there is something to read there, and on **Files** otherwise. A list that does not fit scrolls on its own and ends in the middle of a row, so you can see there is more below. Each file shows how many findings it has, in the colour of the most severe one, and a list of eight or more files can be narrowed to the files with findings.
 
 **Viewed** is the same per-user flag as on GitHub. Files you already marked there arrive ticked and collapsed, and ticking or unticking a file in Reviewonator updates GitHub immediately. When the author pushes a new change to a viewed file, GitHub clears the flag and the file comes back unviewed. The **Files changed** heading counts how many files you have viewed, and a viewed file can still be expanded with the arrow next to its name.
 

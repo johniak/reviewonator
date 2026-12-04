@@ -6,7 +6,7 @@ Each release's notes on GitHub come from its section below. Releases before 0.11
 
 ### Changed
 
-- In a pull request with many files, the long file list no longer pushes **My comments** and **Review findings** out of view. Every list in the left sidebar scrolls on its own and they share its height, a click on **Files changed** folds the files away, and **Commits** start folded. A list that does not fit ends in the middle of a row, so you can see that it scrolls.
+- The left sidebar has two tabs, so a long file list no longer pushes **My comments** and **Review findings** out of view. **Comments** holds your comments and the findings, and **Files** holds the changed files and the commits, which start folded. A list that does not fit scrolls on its own and ends in the middle of a row, so you can see that it scrolls.
 - Each file in the sidebar shows how many findings it has, in the colour of the most severe one, and a list of eight or more files can be narrowed to the files with findings. **Review findings** counts how many are pending, included, and rejected.
 
 ## 0.15.0 - 2026-12-01

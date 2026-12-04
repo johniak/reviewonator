@@ -27,7 +27,7 @@ import { FoldingHeading } from "./components/FoldingHeading";
 import { PublishDialog } from "./components/PublishDialog";
 import { PullRequestDiscussion } from "./components/PullRequestDiscussion";
 import { MyCommentNavigation } from "./components/MyCommentNavigation";
-import { NavigationPanel } from "./components/NavigationPanel";
+import { NavigationPanel, type NavigationTab } from "./components/NavigationPanel";
 import { MarkdownText } from "./components/MarkdownText";
 import { PrBriefing, PrBriefingPending, pullRequestPeople } from "./components/PrBriefing";
 import { commentCardId, ReviewCommentCard } from "./components/ReviewCommentCard";
@@ -84,6 +84,7 @@ export function App() {
   const [completion, setCompletion] = useState<Completion | null>(null);
   const [viewedPaths, setViewedPaths] = useState<Set<string>>(new Set());
   const [commitsOpen, setCommitsOpen] = useState(false);
+  const [navigationTab, setNavigationTab] = useState<NavigationTab>("comments");
   const [panelTab, setPanelTab] = useState<"review" | "discussion">("review");
   const [themePreference, resolvedTheme, setThemePreference] = useTheme();
   const [palette, setPalette] = usePalette();
@@ -96,6 +97,8 @@ export function App() {
         setSession(loaded);
         api.loadUpdateNotice().then(({ notice }) => setUpdateNotice(notice)).catch(() => {});
         setActivePath(loaded.pullRequest.files[0]?.path ?? "");
+        // The comments come first, unless the review has none to read yet, as at the start of an early review.
+        setNavigationTab(loaded.review.comments.length + loaded.review.userThreads.length > 0 ? "comments" : "files");
         setViewedPaths(new Set(loaded.viewedFiles));
         setSelectedIds(new Set(
           loaded.review.comments.filter((comment) => comment.included).map((comment) => comment.id),
@@ -313,6 +316,8 @@ export function App() {
   const publishBody = buildPublishBody(review.summary, selectedComments);
 
   const canMarkViewed = !session.unsupported.includes("viewedFiles");
+  // Everything on the tab of the comments: the findings, and the reviewer's own discussions and drafts.
+  const navigationCommentCount = comments.length + userThreads.length + Object.keys(lineCommentDrafts).length;
 
   function setBriefingCollapsed(collapsed: boolean) {
     const others = collapsedBriefings.filter((url) => url !== review.prUrl);
@@ -589,59 +594,69 @@ export function App() {
       </header>
 
       <div className="workspace">
-        <NavigationPanel>
-          <FileNavigation
-            files={pullRequest.files}
-            changedFiles={pullRequest.changedFiles}
-            comments={comments}
-            activePath={activePath}
-            viewedPaths={viewedPaths}
-            canMarkViewed={canMarkViewed}
-            onSelect={selectFile}
-          />
-
-          <MyCommentNavigation
-            threads={userThreads}
-            drafts={Object.values(lineCommentDrafts)}
-            activeThreadId={focusedThreadId}
-            queueing={Boolean(reviewing)}
-            replyMessages={threadReplies}
-            dismissalReasons={dismissalReasons}
-            onSelectThread={selectUserThread}
-            onSelectDraft={selectDraft}
-          />
-
-          <ReviewFindingNavigation
-            comments={comments}
-            reviewing={Boolean(reviewing)}
-            activeCommentId={focusedCommentId}
-            selectedIds={selectedIds}
-            rejectedIds={rejectedIds}
-            revisionMessages={revisionMessages}
-            onSelect={selectComment}
-          />
-
-          <section className="navigation-section">
-            <FoldingHeading
-              open={commitsOpen}
-              controls="commit-list"
-              onToggle={() => setCommitsOpen(!commitsOpen)}
-              className="commits-heading"
-              count={pullRequest.commits.length}
-            >
-              <GitCommitHorizontal size={15} /> Commits
-            </FoldingHeading>
-            <div className="commit-list" id="commit-list" hidden={!commitsOpen}>
-              {pullRequest.commits.map((commit) => (
-                <a key={commit.oid} href={session.commitUrls[commit.oid]} target="_blank" rel="noreferrer">
-                  <CircleDot size={13} />
-                  <span><strong>{commit.messageHeadline}</strong><small>{commit.oid.slice(0, 7)}</small></span>
-                  <ExternalLink size={12} />
-                </a>
-              ))}
-            </div>
-          </section>
-        </NavigationPanel>
+        <NavigationPanel
+          tab={navigationTab}
+          onTabChange={setNavigationTab}
+          commentCount={reviewing && navigationCommentCount === 0 ? null : navigationCommentCount}
+          fileCount={pullRequest.changedFiles}
+          comments={(
+            <>
+              <MyCommentNavigation
+                threads={userThreads}
+                drafts={Object.values(lineCommentDrafts)}
+                activeThreadId={focusedThreadId}
+                queueing={Boolean(reviewing)}
+                replyMessages={threadReplies}
+                dismissalReasons={dismissalReasons}
+                onSelectThread={selectUserThread}
+                onSelectDraft={selectDraft}
+              />
+              <ReviewFindingNavigation
+                comments={comments}
+                reviewing={Boolean(reviewing)}
+                activeCommentId={focusedCommentId}
+                selectedIds={selectedIds}
+                rejectedIds={rejectedIds}
+                revisionMessages={revisionMessages}
+                onSelect={selectComment}
+              />
+            </>
+          )}
+          files={(
+            <>
+              <FileNavigation
+                files={pullRequest.files}
+                changedFiles={pullRequest.changedFiles}
+                comments={comments}
+                activePath={activePath}
+                viewedPaths={viewedPaths}
+                canMarkViewed={canMarkViewed}
+                visible={navigationTab === "files"}
+                onSelect={selectFile}
+              />
+                <section className="navigation-section">
+                  <FoldingHeading
+                    open={commitsOpen}
+                    controls="commit-list"
+                    onToggle={() => setCommitsOpen(!commitsOpen)}
+                    className="commits-heading"
+                    count={pullRequest.commits.length}
+                  >
+                    <GitCommitHorizontal size={15} /> Commits
+                  </FoldingHeading>
+                  <div className="commit-list" id="commit-list" hidden={!commitsOpen}>
+                    {pullRequest.commits.map((commit) => (
+                      <a key={commit.oid} href={session.commitUrls[commit.oid]} target="_blank" rel="noreferrer">
+                        <CircleDot size={13} />
+                        <span><strong>{commit.messageHeadline}</strong><small>{commit.oid.slice(0, 7)}</small></span>
+                        <ExternalLink size={12} />
+                      </a>
+                    ))}
+                  </div>
+                </section>
+            </>
+          )}
+        />
 
         <main className="review-canvas">
           {!review.briefing && reviewing && <PrBriefingPending />}

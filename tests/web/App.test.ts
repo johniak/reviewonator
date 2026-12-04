@@ -65,8 +65,12 @@ describe("navigation panel layout", () => {
     expect(rule(".file-list, .my-comment-list, .finding-list, .commit-list")).toContain("grid-template-columns: minmax(0, 1fr)");
   });
 
-  it("shares the height of the panel between its sections instead of scrolling them as one page", () => {
-    expect(rule(".navigation-panel")).toContain("grid-auto-rows: minmax(0, max-content)");
+  it("gives the open tab the height of the panel under the tabs", () => {
+    expect(rule(".navigation-panel")).toContain("grid-template-rows: auto minmax(0, 1fr)");
+  });
+
+  it("shares the height of a tab between its sections instead of scrolling them as one page", () => {
+    expect(rule(".navigation-tabpanel")).toContain("grid-auto-rows: minmax(0, max-content)");
   });
 
   it("scrolls each list of the panel on its own, under a heading that stays in view", () => {
@@ -115,8 +119,12 @@ describe("GitHub review body", () => {
     expect(screen.getAllByRole("button", { name: "Reject" })).toHaveLength(2);
     expect(screen.getByRole("button", { name: /Bug Pending S1/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /Warning Pending G1/ })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Comments 2" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("button", { name: "Open src/example.ts" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Files 1" }));
     expect(screen.getByRole("button", { name: "Open src/example.ts" })).toHaveTextContent("example.ts");
     expect(screen.getByRole("button", { name: "Open src/example.ts" })).toHaveTextContent("src");
+    expect(screen.queryByRole("button", { name: /Bug Pending S1/ })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View pull request on GitHub" })).toHaveAttribute(
       "href",
       pullRequest.url,
@@ -129,8 +137,39 @@ describe("GitHub review body", () => {
 
     render(createElement(App));
 
-    expect(await screen.findByRole("button", { name: "Open src/example.ts" })).toHaveAccessibleDescription("1 finding");
-    expect(screen.getByText("2 pending · 0 included · 0 rejected")).toBeVisible();
+    expect(await screen.findByText("2 pending · 0 included · 0 rejected")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Files 1" }));
+    expect(screen.getByRole("button", { name: "Open src/example.ts" })).toHaveAccessibleDescription("1 finding");
+  });
+
+  it("opens the left panel on the files when the review has no comments to show", async () => {
+    serveSession(new ReviewSession(pullRequest, patch, { ...review, comments: [] }, new AppGateway(), discussion));
+
+    render(createElement(App));
+
+    expect(await screen.findByRole("tab", { name: "Files 1" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Open src/example.ts" })).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Review findings" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Comments 0" }));
+
+    expect(screen.getByRole("navigation", { name: "Review findings" })).toHaveTextContent("No actionable findings.");
+    expect(screen.queryByRole("button", { name: "Open src/example.ts" })).not.toBeInTheDocument();
+  });
+
+  it("opens the left panel on the comments when the only ones are the reviewer's own", async () => {
+    serveSession(new ReviewSession(
+      pullRequest,
+      patch,
+      { ...review, comments: [], userThreads: [userThread] },
+      new AppGateway(),
+      discussion,
+    ));
+
+    render(createElement(App));
+
+    expect(await screen.findByRole("tab", { name: "Comments 1" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("navigation", { name: "My comments" })).toBeVisible();
   });
 
   it("keeps the commits folded under their count until they are asked for", async () => {
@@ -138,7 +177,8 @@ describe("GitHub review body", () => {
 
     render(createElement(App));
 
-    const commits = await screen.findByRole("button", { name: "Commits" });
+    fireEvent.click(await screen.findByRole("tab", { name: "Files 1" }));
+    const commits = screen.getByRole("button", { name: "Commits" });
     expect(commits).toHaveAttribute("aria-expanded", "false");
     expect(commits.closest(".panel-section-heading")?.querySelector("strong")).toHaveTextContent(/^1$/);
     expect(screen.queryByRole("link", { name: /Return the correct answer/ })).not.toBeInTheDocument();
@@ -236,7 +276,8 @@ describe("GitHub review body", () => {
 
     render(createElement(App));
 
-    const file = await screen.findByRole("button", { name: "Open src/example.ts" });
+    fireEvent.click(await screen.findByRole("tab", { name: "Files 1" }));
+    const file = screen.getByRole("button", { name: "Open src/example.ts" });
     await waitFor(() => expect(document.querySelector(".diff-surface")).not.toBeNull());
     expect(screen.queryByRole("checkbox", { name: "Viewed" })).not.toBeInTheDocument();
     expect(screen.queryByText(/viewed/i)).not.toBeInTheDocument();
@@ -253,6 +294,7 @@ describe("GitHub review body", () => {
 
     const viewed = await screen.findByRole("checkbox", { name: "Viewed" });
     expect(viewed).toBeChecked();
+    fireEvent.click(screen.getByRole("tab", { name: "Files 1" }));
     expect(screen.getByText("1 / 1 viewed")).toBeVisible();
     expect(screen.getByRole("button", { name: "Open src/example.ts" })).toHaveClass("viewed");
     expect(document.querySelector(".diff-surface")).toBeNull();
@@ -288,6 +330,7 @@ describe("GitHub review body", () => {
     expect(await screen.findByText(/GitHub said no\./)).toBeVisible();
     expect(viewed).not.toBeChecked();
     expect(document.querySelector(".diff-surface")).not.toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Files 1" }));
     expect(screen.getByText("0 / 1 viewed")).toBeVisible();
   });
 
@@ -830,12 +873,38 @@ describe("an early review", () => {
     session.cancel();
   });
 
+  it("leaves the reviewer on the files when the findings arrive, and counts them on the other tab", async () => {
+    const { session, update } = await earlyApp();
+    expect(screen.getByRole("tab", { name: "Files 1" })).toHaveAttribute("aria-selected", "true");
+
+    session.deliver({ ...starting, summary: "The change looks safe.", comments: review.comments }, true);
+    update();
+
+    expect(await screen.findByRole("tab", { name: "Comments 2" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: "Files 1" })).toHaveAttribute("aria-selected", "true");
+    session.cancel();
+  });
+
+  it("counts a comment the reviewer is still writing on the tab of the comments", async () => {
+    const { session } = await earlyApp();
+    expect(screen.getByRole("tab", { name: "Comments" })).toBeVisible();
+
+    await openLineDraft(3);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Comments 1" }));
+    expect(screen.getByText("My comments").closest(".panel-section-heading")?.querySelector("strong")).toHaveTextContent(/^1$/);
+    session.cancel();
+  });
+
   it("keeps publishing closed until the AI finishes its review", async () => {
     const { session } = await earlyApp();
 
     expect(screen.getByRole("button", { name: /Review and publish/ })).toBeDisabled();
     expect(screen.getByText("Available when the AI finishes its review")).toBeVisible();
     expect(screen.queryByText("No actionable findings.")).toBeNull();
+    // With nothing to read on the comments tab yet, the panel opens on the files, and the tab counts nothing.
+    expect(screen.getByRole("tab", { name: "Files 1" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Comments" }));
     expect(screen.getByRole("navigation", { name: "Review findings" }))
       .toHaveTextContent("Findings arrive when the AI finishes its review");
     expect(document.querySelector(".selection-summary")).toBeNull();
@@ -883,6 +952,8 @@ describe("an early review", () => {
     await screen.findAllByText("Why is this a constant?");
     await waitFor(() => expect(session.review.userThreads).toHaveLength(2));
     expect(screen.queryByRole("alert")).toBeNull();
+    // The tab of the comments counts the reviewer's own two, although no finding has arrived yet.
+    fireEvent.click(screen.getByRole("tab", { name: "Comments 2" }));
     expect(screen.getByRole("button", { name: /Queued.*src\/example\.ts:3/ })).toBeVisible();
     expect(screen.queryByText("Waiting for agent")).toBeNull();
 
@@ -922,6 +993,7 @@ describe("an early review", () => {
     expect(within(card).getByRole("button", { name: "Queued for AI" })).toBeDisabled();
     expect(screen.getByRole("tab", { name: "Proposed review 1" })).toBeVisible();
     expect(document.querySelector(".findings-heading strong")).toHaveTextContent("1");
+    fireEvent.click(screen.getByRole("tab", { name: "Comments 1" }));
     expect(screen.getByRole("button", { name: /You Queued 1 discussion messages H1/ })).toBeVisible();
     expect(screen.getByText((_content, element) => Boolean(
       element?.classList.contains("selection-summary")

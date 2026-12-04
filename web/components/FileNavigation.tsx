@@ -2,7 +2,6 @@ import { CheckCircle2, FileDiff, MessageSquare } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PullRequest } from "../../src/domain/pull-request";
 import type { ReviewComment } from "../types";
-import { FoldingHeading } from "./FoldingHeading";
 import { severityOrder } from "./SeverityBadge";
 
 type Props = {
@@ -14,6 +13,8 @@ type Props = {
   viewedPaths: Set<string>;
   /** False on a host that has no Viewed flag for files. */
   canMarkViewed: boolean;
+  /** False while the tab of the files is not the open one. */
+  visible?: boolean;
   onSelect: (path: string) => void;
 };
 
@@ -22,11 +23,19 @@ type FileFindings = { count: number; severity?: NonNullable<ReviewComment["sever
 /** A shorter list is read at a glance, so a filter would only add a control. */
 const shortestListToFilter = 8;
 
-export function FileNavigation({ files, changedFiles, comments, activePath, viewedPaths, canMarkViewed, onSelect }: Props) {
+export function FileNavigation({
+  files,
+  changedFiles,
+  comments,
+  activePath,
+  viewedPaths,
+  canMarkViewed,
+  visible = true,
+  onSelect,
+}: Props) {
   const id = useId();
   const list = useRef<HTMLElement>(null);
   const activeFile = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(true);
   const [onlyWithFindings, setOnlyWithFindings] = useState(false);
   const findings = useMemo(() => findingsByPath(comments), [comments]);
   const filesWithFindings = files.filter((file) => findings.has(file.path));
@@ -38,27 +47,32 @@ export function FileNavigation({ files, changedFiles, comments, activePath, view
   const listed = filtered ? filesWithFindings : files;
   const viewedCount = files.filter((file) => viewedPaths.has(file.path)).length;
 
-  // The list scrolls on its own, so the open file is brought into it whenever it changes or the list comes back.
+  // The list scrolls on its own, so the open file is brought into it: when it changes, or when the tab is
+  // shown after it changed. A tab that comes back with the same file open keeps the place it was left at.
   // Only the list moves: `scrollIntoView` would also scroll the page where the panel sits above the diff.
+  const revealed = useRef<string | null>(null);
   useEffect(() => {
-    if (!list.current || !activeFile.current) return;
+    if (!list.current || !activeFile.current) {
+      // The filter left the open file out, so it is brought into view again once it is listed.
+      revealed.current = null;
+      return;
+    }
+    const shown = `${filtered}:${activePath}`;
+    if (!visible || revealed.current === shown) return;
+    revealed.current = shown;
     list.current.scrollTop += scrollToReveal(
       list.current.getBoundingClientRect(),
       activeFile.current.getBoundingClientRect(),
     );
-  }, [activePath, open, filtered]);
+  }, [activePath, visible, filtered]);
 
   return (
     <section className="navigation-section">
-      <FoldingHeading
-        open={open}
-        controls={`${id}-list`}
-        onToggle={() => setOpen(!open)}
-        count={canMarkViewed ? `${viewedCount} / ${changedFiles} viewed` : changedFiles}
-      >
-        <FileDiff size={15} /> Files changed
-      </FoldingHeading>
-      {open && canFilter && (
+      <div className="panel-section-heading">
+        <span><FileDiff size={15} /> Files changed</span>
+        <strong>{canMarkViewed ? `${viewedCount} / ${changedFiles} viewed` : changedFiles}</strong>
+      </div>
+      {canFilter && (
         <div className="view-mode-toggle file-filter" role="group" aria-label="Files listed">
           <button
             type="button"
@@ -78,7 +92,7 @@ export function FileNavigation({ files, changedFiles, comments, activePath, view
           </button>
         </div>
       )}
-      <nav ref={list} className="file-list" id={`${id}-list`} aria-label="Changed files" hidden={!open}>
+      <nav ref={list} className="file-list" aria-label="Changed files">
         {listed.map((file, index) => {
           const path = describeFilePath(file.path);
           const viewed = viewedPaths.has(file.path);
