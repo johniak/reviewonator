@@ -390,6 +390,13 @@ textarea:focus-visible, input:focus-visible {
   background: var(--pc-bg-subtle);
   border-color: var(--pc-border-default);
 }
+/* Working, not unavailable: the button keeps its colour while it waits for the host. */
+.primary-button[aria-busy="true"]:disabled {
+  color: var(--pc-on-accent);
+  background: var(--pc-accent);
+  border-color: transparent;
+  cursor: progress;
+}
 .revision-submit-button {
   color: var(--pc-accent);
   background: var(--pc-accent-subtle);

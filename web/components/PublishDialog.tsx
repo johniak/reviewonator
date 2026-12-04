@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { CheckCircle2, EyeOff, ExternalLink, Send, X } from "lucide-react";
+import { CheckCircle2, EyeOff, ExternalLink, LoaderCircle, Send, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReviewEvent } from "../../src/domain/review";
 import { useHost, type HostTerms } from "../host";
@@ -135,10 +135,13 @@ export function PublishDialog({
               className="primary-button publish-button"
               type="button"
               disabled={!confirmed || publishing}
+              aria-busy={publishing}
               onClick={() => onPublish({ body: body.trim(), event })}
             >
               {publishing ? "Publishing…" : "Publish review"}
-              {publishing ? null : <Send aria-hidden="true" size={16} />}
+              {publishing
+                ? <LoaderCircle className="spin" aria-hidden="true" size={16} />
+                : <Send aria-hidden="true" size={16} />}
             </button>
             {host.reviewsHelpUrl && (
               <a href={host.reviewsHelpUrl} target="_blank" rel="noreferrer">

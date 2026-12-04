@@ -98,4 +98,37 @@ describe("PublishDialog", () => {
     await userEvent.click(publish);
     expect(onPublish).toHaveBeenCalledWith({ body: "", event: "REQUEST_CHANGES" });
   });
+
+  it("turns an icon in the button while the review is on its way, so a slow host does not look stuck", () => {
+    const dialog = (publishing: boolean) => (
+      <PublishDialog
+        open
+        comments={[]}
+        initialBody=""
+        initialEvent="COMMENT"
+        publishing={publishing}
+        error={null}
+        onOpenChange={vi.fn()}
+        onPublish={vi.fn()}
+      />
+    );
+    const { rerender } = render(dialog(false));
+    expect(screen.getByRole("button", { name: "Publish review" }).querySelector(".spin")).toBeNull();
+
+    rerender(dialog(true));
+
+    const publish = screen.getByRole("button", { name: "Publishing…" });
+    expect(publish).toBeDisabled();
+    expect(publish).toHaveAttribute("aria-busy", "true");
+    expect(publish.querySelectorAll("svg")).toHaveLength(1);
+    expect(publish.querySelector("svg")).toHaveClass("spin");
+    expect(publish.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    // The class is what moves the icon.
+    const styles = readFileSync("web/styles.css", "utf8");
+    expect(styles).toMatch(/\.spin \{ animation: spin [^;}]*linear infinite; \}/);
+    // A button that is working keeps its colour: the pale look of a disabled one would say it cannot be used.
+    const working = styles.match(/\n\.primary-button\[aria-busy="true"\]:disabled \{([^}]*)\}/)?.[1] ?? "";
+    expect(working).toContain("color: var(--pc-on-accent)");
+    expect(working).toContain("background: var(--pc-accent)");
+  });
 });
