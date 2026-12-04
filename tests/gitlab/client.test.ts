@@ -520,13 +520,13 @@ describe("GitLabClient publishes a review", () => {
     ]);
   });
 
-  it("saves four comments at a time, so a long review does not wait for one glab command after another", async () => {
+  it("saves ten comments at a time, so a long review does not wait for one glab command after another", async () => {
     const { gitlab, pullRequest } = await setUp();
 
-    await client(gitlab).publishReview(pullRequest, request("COMMENT"), many(9));
+    await client(gitlab).publishReview(pullRequest, request("COMMENT"), many(23));
 
-    expect(gitlab.mostAtOnce(savesDraft)).toBe(4);
-    expect(gitlab.published.map(({ note }) => note).sort()).toEqual(many(9).map(({ body }) => body).sort());
+    expect(gitlab.mostAtOnce(savesDraft)).toBe(10);
+    expect(gitlab.published.map(({ note }) => note).sort()).toEqual(many(23).map(({ body }) => body).sort());
     expect(gitlab.drafts).toEqual([]);
   });
 
@@ -785,12 +785,10 @@ describe("GitLabClient publishes a review", () => {
       const { gitlab, pullRequest } = await setUp();
       gitlab.rejectDraft = ({ note }) => (note === "Comment S1." ? "400 Bad request" : undefined);
 
-      await expect(client(gitlab).publishReview(pullRequest, request("COMMENT"), many(9))).rejects.toThrow("GitLab rejected the comment");
+      await expect(client(gitlab).publishReview(pullRequest, request("COMMENT"), many(23))).rejects.toThrow("GitLab rejected the comment");
       expect(gitlab.writes).toEqual([
-        ...Array.from({ length: 4 }, () => `POST ${mergeRequest}/draft_notes`),
-        `DELETE ${mergeRequest}/draft_notes/700`,
-        `DELETE ${mergeRequest}/draft_notes/701`,
-        `DELETE ${mergeRequest}/draft_notes/702`,
+        ...Array.from({ length: 10 }, () => `POST ${mergeRequest}/draft_notes`),
+        ...Array.from({ length: 9 }, (_, index) => `DELETE ${mergeRequest}/draft_notes/${700 + index}`),
       ]);
       expect(gitlab.drafts).toEqual([]);
     });

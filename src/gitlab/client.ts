@@ -115,9 +115,9 @@ const withoutUsageReports = { GLAB_SEND_TELEMETRY: "0" };
 // The variables glab takes a credential from. They belong to the whole process, not to one server.
 const credentialVariables = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN", "CI_JOB_TOKEN"];
 
-// How many comments are saved as drafts at the same time. GitLab takes them side by side, and a small number
-// does not press on a server's rate limits.
-const draftsSavedAtOnce = 4;
+// How many comments are saved as drafts at the same time. gitlab.com saved ten side by side as fast as one.
+// What a server limits is the number of requests in a minute, and a review makes the same number either way.
+const draftsSavedAtOnce = 10;
 
 // The first GitLab whose API publishes a review with a summary and a change request in one call.
 const firstVersionWithReviews = [19, 2] as const;
