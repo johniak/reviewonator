@@ -1,5 +1,6 @@
-/* The public page about Reviewonator. It takes its colours, fonts, and every piece of the workspace it shows
-   from the application's own stylesheet, so the page and the product are one thing. */
+/* The public page about Reviewonator. It takes its colours and fonts, and the few pieces of the workspace it
+   shows outside the window, from the application's own stylesheet. The window itself is a frame that runs the
+   application (site/workspace). */
 @import "../web/styles.css";
 
 :root {
@@ -11,7 +12,7 @@
   --text-small: 0.9375rem;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --nav-height: 76px;
-  --window-height: clamp(440px, calc(100svh - 190px), 640px);
+  --window-height: clamp(430px, calc(100svh - 170px), 760px);
   --section-gap: clamp(96px, 14vh, 168px);
 }
 
@@ -54,7 +55,6 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
 .chapter-copy { display: grid; gap: 20px; }
 .chapter-copy .lead { font-size: var(--text-lead); line-height: 1.5; }
 .chapter-copy .note { font-size: var(--text-small); color: var(--pc-fg-muted); }
-.chapter-copy .invitation { font-size: var(--text-small); color: var(--pc-accent); font-weight: 600; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 4px; }
 
 .button {
@@ -76,7 +76,9 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
   .text-link:hover, .site-nav nav a:hover { color: var(--pc-accent); }
 }
 
-.stage-controls { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.stage-controls { display: flex; align-items: center; justify-content: flex-end; gap: 16px; margin-top: 14px; }
+.stage-controls [role="group"] { flex: none; display: flex; gap: 8px; }
+.stage-caption { flex: 1; min-width: 0; color: var(--pc-fg-muted); font-size: var(--text-small); line-height: 1.4; }
 .stage-controls button {
   width: 44px;
   height: 44px;
@@ -92,9 +94,9 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
 .stage-controls button:active { transform: scale(0.94); }
 .stage-controls button:disabled { opacity: 0.3; }
 
-/* One window that stays in view beside the chapters. */
-.stage-pinned .chapter { min-height: 100svh; display: flex; align-items: center; padding: var(--nav-height) var(--frame); }
-.stage-pinned .chapter-copy { width: 37%; max-width: 33rem; }
+/* One window that stays in view beside the chapters. A chapter is a screen tall, and two when it has more words. */
+.stage-pinned .chapter-part { min-height: 100svh; display: flex; align-items: center; padding: var(--nav-height) var(--frame); }
+.stage-pinned .chapter-copy { width: 30%; max-width: 30rem; }
 .stage-track { position: absolute; inset: 0; pointer-events: none; }
 .stage-pin {
   position: sticky;
@@ -105,35 +107,25 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
   justify-content: flex-end;
   padding-inline: var(--frame);
 }
-.stage-figure { width: 57%; max-width: 900px; pointer-events: auto; }
+.stage-figure { width: 66%; max-width: 1240px; pointer-events: auto; transform-origin: 0 0; }
 .stage-pinned .window { height: var(--window-height); }
 .stage-pinned .window-viewport { position: absolute; inset: 0; overflow: hidden; }
-.stage-pinned .scene { position: absolute; inset: 0; overflow: hidden; }
-.stage-pinned :is(.scene-workspace, .scene-canvas, .scene-publish) { height: 100%; }
-.stage-pinned .scene-canvas { overflow: hidden; }
-.stage-pinned .scene-dialog { max-height: 100%; }
-/* The line where the next scene begins. */
+.stage-pinned .scene { position: absolute; inset: 0; }
+/* The page opens with the window in the middle, under the first words, and the window goes to the side while
+   they scroll away (heroPose in site/stage/frame.ts). What stands beside the window comes in as it arrives. */
+.stage-pinned[data-opening] .chapter:first-child .chapter-part:first-child { align-items: flex-start; padding-top: calc(var(--nav-height) + clamp(20px, 5svh, 56px)); }
+.stage-pinned[data-opening] .chapter:first-child .chapter-part:first-child .chapter-copy { width: 100%; max-width: 60rem; }
+.stage-pinned[data-opening] .chapter:first-child .lead { max-width: 44rem; }
+.stage-pinned[data-opening] :is(.stage-controls, .chapter-more) { opacity: calc((var(--settled, 0) - 0.6) * 2.5); }
+
 .seam-edge { position: absolute; inset: 0 0 auto; height: 1px; /* taste-skill-ignore: a line inside the window */ background: var(--pc-border-strong); pointer-events: none; }
 
 /* Every scene under its chapter. */
-.stage-stacked .chapter { display: grid; gap: 28px; padding: 64px var(--frame); }
+.stage-stacked .chapter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; padding: 64px var(--frame); }
 .stage-stacked .chapter:first-child { padding-top: calc(var(--nav-height) + 32px); }
 .stage-stacked .chapter-copy { max-width: 34rem; }
 .stage-stacked .chapter-figure { min-width: 0; }
-.stage-stacked .chapter:first-child .window-scenes { max-height: 400px; overflow: hidden; }
-.stage-stacked .chapter:not(:first-child) :is(.window-bar, .window-header) { display: none; }
-@media (min-width: 960px) {
-  .stage-stacked .chapter { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; gap: 48px; }
-}
-@media (max-width: 719px) {
-  .stage-stacked .scene-workspace { grid-template-columns: minmax(0, 1fr); }
-  .stage-stacked .scene-workspace > .scene-nav:not(.scene-decisions) { display: none; }
-  .stage-stacked .scene-decisions { border-right: 0; border-bottom: var(--pc-border-width) solid var(--pc-border-default); }
-  .stage-stacked .snippet-under { padding-left: 12px; }
-  .stage-stacked .scene-nav .navigation-section { flex: none; }
-  .stage-stacked .event-options { grid-template-columns: minmax(0, 1fr); }
-  .stage-stacked .event-options label { min-height: 0; }
-}
+.stage-stacked .scene { height: clamp(440px, 72svh, 680px); }
 
 /* ---------- The window ---------- */
 
@@ -146,7 +138,7 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
   background: var(--pc-bg-canvas);
   color: var(--pc-fg-default);
 }
-.window-bar { flex: none; display: flex; justify-content: center; padding: 7px 12px; background: var(--pc-bg-subtle); }
+.window-bar { flex: none; display: flex; justify-content: center; padding: 7px 12px; background: var(--pc-bg-subtle); border-bottom: var(--pc-border-width) solid var(--pc-border-default); }
 .window-address {
   display: inline-flex;
   align-items: center;
@@ -161,96 +153,22 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
-/* The application lays its header and panels out anew on a narrow screen. A fragment on this page is always
-   narrow, so the rules below hold it to the one layout the page shows. */
-.window-header {
-  flex: none;
-  height: var(--pc-header-height);
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  row-gap: 0;
-  padding: 0 16px;
-  background: var(--pc-bg-surface);
-  border-block: var(--pc-border-width) solid var(--pc-border-default);
-}
-.window-header .header-tools { grid-column: auto; }
-.window .panel-section-heading { position: static; background: none; }
-.window-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
 .window-scenes { position: relative; flex: 1; min-height: 0; }
-.scene { background: var(--pc-bg-canvas); }
-
-.scene-workspace { display: grid; grid-template-columns: 236px minmax(0, 1fr); }
-.scene-nav { min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--pc-bg-surface); border-right: var(--pc-border-width) solid var(--pc-border-default); }
-.scene-nav .navigation-section { flex: 1; min-height: 0; }
-.scene-canvas { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
-.scene-canvas > * { flex: none; }
-.scene-canvas .pr-briefing { margin: 0; }
-/* What arrives in a scene, a finding, a message, a result, comes in with a small move. The application's own
-   stylesheet takes every animation away for a visitor who asked for less motion. */
-.scene :is(.comment-card, .finding-discussion-message, .finding-list button, .pr-briefing),
-.scene-published > * { animation: arrive 320ms var(--ease-out) backwards; }
-.scene .finding-list button:nth-child(2), .scene-published > :nth-child(2) { animation-delay: 60ms; }
-.scene .finding-list button:nth-child(3), .scene-published > :nth-child(3) { animation-delay: 120ms; }
-.scene-published > :nth-child(n + 4) { animation-delay: 180ms; }
-@keyframes arrive { from { opacity: var(--arrive-from, 0); transform: translateY(var(--arrive-shift, 8px)); } }
-/* A scene that comes into the window is complete at once, or a visitor who scrolls back up would watch it fade in
-   under the line. So for its first moments a scene sets the start of the move to its end. */
-.scene { animation: settle 600ms step-end; }
-@keyframes settle { from { --arrive-from: 1; --arrive-shift: 0px; } }
-/* A thumb needs more room than a pointer. Where the visitor decides, the controls of the workspace, made for a
-   desk, are taller on a touch screen. */
-@media (pointer: coarse) {
-  .scene-live, .scene-publish { --pc-control-compact: 40px; --pc-control-default: 44px; }
-  .scene-live .selection-button { padding-inline: 16px; }
-  .scene-publish .publish-confirmation { min-height: 44px; }
-  .scene-publish .publish-confirmation input { width: 22px; height: 22px; }
+.scene { overflow: clip; background: var(--pc-bg-canvas); }
+.scene-film { width: 100%; height: 100%; overflow: clip; }
+/* Reviewonator itself, as a film. It is laid out at the size of a desk and shown at the size of the window, and
+   the camera of a scene brings a part of it closer (cameraTransform in site/stage/frame.ts). The time of the
+   move agrees with `cameraTravel` in site/workspace/workspace.tsx. */
+.workspace-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  transform-origin: 0 0;
+  background: var(--pc-bg-canvas);
+  pointer-events: none;
+  transition: transform 700ms cubic-bezier(0.77, 0, 0.175, 1);
 }
-/* The tick keeps its shape beside a sentence that takes two lines. */
-.scene-publish .publish-confirmation input { flex: none; }
-/* The page has no agent to talk to, so a finding the visitor decides offers no discussion. */
-.scene-live .revision-button { display: none; }
-
-.snippet { min-width: 0; overflow: hidden; border: var(--pc-border-width) solid var(--pc-border-default); border-radius: var(--pc-radius-md); background: var(--pc-bg-surface); }
-.snippet-file { display: flex; align-items: center; gap: 6px; padding: 7px 12px; background: var(--pc-bg-subtle); border-bottom: var(--pc-border-width) solid var(--pc-border-default); font: 600 var(--pc-text-small) / 20px var(--pc-font-code); }
-.snippet-file svg { color: var(--pc-fg-muted); }
-.snippet-file code { font: inherit; }
-.snippet-row { display: grid; grid-template-columns: 44px 20px minmax(0, 1fr); font: var(--pc-text-code) / 20px var(--pc-font-code); color: var(--pc-code-fg); }
-.snippet-number { padding-right: 10px; text-align: right; color: var(--pc-fg-muted); background: var(--pc-diff-gutter); font-variant-numeric: tabular-nums; user-select: none; }
-.snippet-mark { text-align: center; user-select: none; }
-.snippet-code { overflow: hidden; white-space: pre; }
-.snippet-add { background: var(--pc-diff-add-bg); }
-.snippet-add .snippet-number { background: var(--pc-diff-add-gutter); }
-.snippet-add .snippet-mark { color: var(--pc-success); }
-.snippet-del { background: var(--pc-diff-del-bg); }
-.snippet-del .snippet-number { background: var(--pc-diff-del-gutter); }
-.snippet-del .snippet-mark { color: var(--pc-danger); }
-.snippet-under { padding: 10px 12px 10px 56px; }
-.syntax-keyword { color: var(--pc-syntax-keyword); }
-.syntax-string { color: var(--pc-syntax-string); }
-.syntax-number { color: var(--pc-syntax-number); }
-.syntax-function { color: var(--pc-syntax-function); }
-.syntax-comment { color: var(--pc-syntax-comment); }
-
-.scene-publish { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 14px; background: var(--pc-bg-subtle); }
-.scene-dialog, .scene-dialog .publish-content { grid-template-columns: minmax(0, 1fr); }
-.stage-pinned .event-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-/* On a low screen the window is low too: the three decisions keep their names and give their room to the comments. */
-@media (max-height: 720px) { .stage-pinned .event-options small { display: none; } .stage-pinned .event-options label { min-height: 0; } }
-.scene-dialog {
-  position: static;
-  inset: auto;
-  transform: none;
-  animation: none;
-  width: min(100%, 560px);
-  box-shadow: none; /* taste-skill-ignore: takes the shadow of the floating dialog away */
-  border: var(--pc-border-width) solid var(--pc-border-default);
-}
-.scene-dialog-title { display: block; margin-bottom: 4px; font-size: 18px; line-height: 26px; }
-.scene-dialog .dialog-heading { padding: 16px 20px 12px; }
-.scene-dialog .publish-content { padding: 14px 20px; gap: 14px; }
-.scene-dialog .dialog-footer { padding: 12px 20px 16px; }
-.scene-published { min-height: 340px; align-content: center; justify-items: center; gap: 10px; text-align: center; background: var(--pc-bg-canvas); }
-.scene-published-title { font-size: 22px; line-height: 30px; }
-.scene-published-note { max-width: 40ch; color: var(--pc-fg-muted); font-size: var(--pc-text-small); line-height: 18px; }
 
 /* ---------- The workspace at full size ---------- */
 
@@ -355,7 +273,7 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .has-reveal [data-reveal]:not([data-reveal="shown"]) { opacity: 1; transform: none; }
-  [data-reveal], .how li::before { transition: none; }
+  [data-reveal], .how li::before, .workspace-frame { transition: none; }
 }
 
 /* ---------- Narrow screens ---------- */

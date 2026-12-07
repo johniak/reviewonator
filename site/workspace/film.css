@@ -1,0 +1,84 @@
+/* What a scene adds to the workspace so a visitor can follow it: the reviewer's pointer, and the terminal the
+   review is started from. Everything else in the window is Reviewonator's own. */
+
+.film-pointer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2147483647;
+  width: 34px;
+  height: 34px;
+  margin: -4px 0 0 -6px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4.5 2.5v17l4.4-4 2.9 6.6 2.6-1.1-2.9-6.5h6.1z' fill='%23161310' stroke='%23fff' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat;
+  /* The time agrees with `pointerTravel` in workspace.tsx. */
+  transition: transform 520ms cubic-bezier(0.77, 0, 0.175, 1);
+}
+.film-pointer[data-still] { transition: none; }
+/* A click: a ring closes on the tip of the pointer and lets go. */
+.film-pointer::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: -14px;
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--pc-accent);
+  border-radius: var(--pc-radius-pill);
+  opacity: 0;
+  transform: scale(1.5);
+  transition: transform 320ms cubic-bezier(0.23, 1, 0.32, 1), opacity 320ms ease;
+}
+.film-pointer[data-pressing]::before { opacity: 0.9; transform: scale(0.55); transition: none; }
+
+/* The field the workspace gave the cursor to, drawn as web/styles.css draws a field that has it. The cursor
+   itself stays with the page around the frame (see `focus` in workspace.tsx). */
+textarea[data-film-focus], input[data-film-focus] { border-color: var(--pc-accent); outline: var(--pc-focus-width) solid var(--pc-accent); outline-offset: 0; }
+
+/* The page opens with only the upper part of its first window in view. The diff of that scene has room under
+   it, so the finding the scene shows can stand at the top, where a visitor sees it. */
+[data-film="hero"] .review-canvas::after { content: ""; display: block; height: 70vh; }
+
+.film-desk {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: grid;
+  place-items: center;
+  background: var(--pc-bg-canvas);
+  transition: opacity 260ms ease;
+}
+.film-desk[data-leaving] { opacity: 0; }
+.film-terminal {
+  width: min(680px, 88vw);
+  overflow: hidden;
+  border-radius: var(--pc-radius-lg);
+  background: var(--pc-fg-default);
+  color: var(--pc-bg-canvas);
+  font: 14px / 22px var(--pc-font-code);
+}
+[data-theme="dark"] .film-terminal { background: var(--pc-bg-subtle); color: var(--pc-fg-default); border: var(--pc-border-width) solid var(--pc-border-strong); }
+.film-terminal-bar { display: flex; gap: 7px; padding: 12px 14px 8px; }
+.film-terminal-bar i { width: 10px; height: 10px; border-radius: var(--pc-radius-pill); background: currentColor; opacity: 0.28; }
+.film-terminal-lines { min-height: 132px; display: grid; align-content: start; gap: 6px; padding: 6px 18px 22px; overflow-wrap: anywhere; }
+.film-terminal-prompt b { font-weight: 600; opacity: 0.6; }
+.film-terminal-prompt:not([data-sent])::after {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 16px;
+  margin-left: 2px;
+  vertical-align: -3px;
+  background: currentColor;
+  animation: film-caret 1s steps(1) infinite;
+}
+.film-terminal-printed { opacity: 0.72; }
+@keyframes film-caret { 50% { opacity: 0; } }
+
+/* A scene that stands still, for a visitor who asked for less motion, shows its end and not the way to it. */
+[data-film-developing] body { visibility: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .film-pointer, .film-pointer::before, .film-desk { transition: none; }
+  .film-terminal-prompt::after { animation: none; }
+}

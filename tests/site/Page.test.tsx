@@ -41,11 +41,6 @@ describe("the page about Reviewonator", () => {
     expect(addresses.filter((address) => /^[a-z]+:/i.test(address) && !address.startsWith(links.repository))).toEqual([]);
   });
 
-  it("shows the sample ticket without a link into someone else's repository", () => {
-    renderPage();
-    for (const ticket of screen.getAllByText("ACME-142")) expect(ticket.closest("a")).toBeNull();
-  });
-
   it("tells the path of one review in five steps", () => {
     renderPage();
     const steps = within(screen.getByRole("region", { name: "One command starts it" })).getAllByRole("listitem");
