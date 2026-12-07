@@ -80,9 +80,20 @@ describe("the pull request the page shows", () => {
 });
 
 describe("the review the page shows", () => {
-  it("is the review of the screenshots but for its note, and it fits the diff", async () => {
+  it("is the review of the screenshots, with what is private to the reviewer in English, and it fits the diff", async () => {
     const saved = reviewDocumentSchema.parse(JSON.parse(readFileSync("docs/assets/screenshots.review.json", "utf8")));
-    expect({ ...review, briefing: { ...review.briefing, text: saved.briefing!.text } }).toEqual(saved);
+    // The screenshots show the reviewer's notes in another language. The page is in English throughout.
+    const inTheSavedWords = {
+      ...review,
+      languages: saved.languages,
+      briefing: { ...review.briefing, text: saved.briefing!.text },
+      comments: review.comments.map((comment, index) => ({ ...comment, reviewerExplanation: saved.comments[index].reviewerExplanation })),
+    };
+    expect(inTheSavedWords).toEqual(saved);
+    expect(review.languages).toEqual({ comments: "English", reviewerNotes: "English" });
+    for (const comment of review.comments) expect(comment.reviewerExplanation).toMatch(/^What: \S.+ Why: \S.+\.$/);
+    expect(JSON.stringify(review)).not.toMatch(/[\u0100-\u017F\u00F3\u00D3]/);
+    expect(reviewDocumentSchema.parse(review)).toEqual(review);
     validateReviewLocations(review, (await new SampleHost().loadPullRequest()).patch);
   });
 

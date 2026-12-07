@@ -65,7 +65,7 @@ const chapters: Chapter[] = [
   {
     id: "briefing",
     scene: "briefing",
-    picture: "Reviewonator: the agent's private note about the pull request arrives, in Polish, under three short headings.",
+    picture: "Reviewonator: the agent's private note about the pull request arrives, under three short headings.",
     content: (
       <>
         <h2>Know what the change is for</h2>

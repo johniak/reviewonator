@@ -86,8 +86,8 @@ describe("the workspace in the window of the page", () => {
 
     const note = (await screen.findByRole("button", { name: "About this PR" })).closest("section")!;
     expect(within(note).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent))
-      .toEqual(["Zakres ticketu", "Zmiany", "Rozjazd z ticketem"]);
-    expect(within(note).getByText(/Ticket prosi, żeby płatność po timeoucie/)).toBeVisible();
+      .toEqual(["Ticket scope", "Changes", "Gaps against the ticket"]);
+    expect(within(note).getByText(/The ticket asks to retry a payment after the provider times out/)).toBeVisible();
   });
 
   it("has a scene for every chapter of the page", () => {
@@ -102,6 +102,9 @@ describe("the scenes", () => {
     await waitFor(() => expect(findings().find((item) => item.textContent?.includes("S1"))).toHaveClass("active"));
     expect(within(card("S1")).getByText(script.question)).toBeVisible();
     expect(within(card("S1")).getByText(/^No\. Each retry calls/)).toBeVisible();
+    // The explanation for the reviewer is in English, as all of the page is.
+    expect(within(card("S1")).getByText(/Every attempt has to send the same idempotency key/)).toBeVisible();
+    expect(within(card("S1")).getByText(/Private · English/)).toBeVisible();
   });
 
   it("start in a terminal, where the reviewer types the command, and Reviewonator opens while the agent still reads", async () => {
@@ -152,7 +155,7 @@ describe("the scenes", () => {
     const { session } = open({ scene: "briefing" });
 
     await shown(".briefing-text");
-    expect(await screen.findByRole("heading", { level: 3, name: "Rozjazd z ticketem" })).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 3, name: "Gaps against the ticket" })).toBeVisible();
     expect(session().review.briefing).toEqual(review.briefing);
     expect(session().snapshot().reviewing).not.toBeNull();
   });

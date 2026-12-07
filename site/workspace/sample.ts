@@ -30,18 +30,34 @@ const saved = reviewDocumentSchema.parse(screenshots);
  * reviewer's language, each part under its own heading, a hundred words at most.
  */
 const note = [
-  "### Zakres ticketu",
-  "Ticket prosi, żeby płatność po timeoucie u dostawcy była ponawiana, zamiast od razu kończyć się błędem. Wymaga też limitu prób.",
+  "### Ticket scope",
+  "The ticket asks to retry a payment after the provider times out, instead of failing at once. It also asks for a limit of attempts.",
   "",
-  "### Zmiany",
-  "PR dodaje ponawianie w `retry.ts` i dwie nowe opcje w konfiguracji.",
+  "### Changes",
+  "The PR adds the retry in `retry.ts` and two new options in the config.",
   "",
-  "### Rozjazd z ticketem",
-  "Pętla w `retry.ts` nie ma limitu, więc może ponawiać bez końca.",
+  "### Gaps against the ticket",
+  "The loop in `retry.ts` has no limit, so it can retry forever.",
 ].join("\n");
 
-/** The review of the screenshots, with the note about the pull request in the shape the skill gives it now. */
-export const review: ReviewDocument = { ...saved, briefing: { ...saved.briefing, text: note } };
+/** What the agent explains to the reviewer under each finding, never to the author of the pull request. */
+const explanations: Record<string, string> = {
+  S1: "What: Every attempt has to send the same idempotency key. Why: A timeout can come after the provider has already taken the payment, so a retry without the key can charge the customer a second time.",
+  S2: "What: The retry loop needs a limit of attempts. Why: The ticket asks for one, and without it a provider that stays down blocks the worker forever.",
+  S3: "What: Nothing reads the retryEnabled option. Why: Someone will turn retries off in the config and be surprised that they still run.",
+};
+
+/**
+ * The review of the screenshots. The screenshots show a reviewer who reads the agent's notes in another
+ * language. The page is in English throughout, so what is private to the reviewer is written here in English:
+ * the explanations, and the note about the pull request, in the shape the skill gives it now.
+ */
+export const review: ReviewDocument = {
+  ...saved,
+  languages: { ...saved.languages, reviewerNotes: "English" },
+  briefing: { ...saved.briefing, text: note },
+  comments: saved.comments.map((comment) => ({ ...comment, reviewerExplanation: explanations[comment.id] })),
+};
 
 const [aboutTheCharge, aboutTheLoop, aboutTheOption] = review.comments;
 
