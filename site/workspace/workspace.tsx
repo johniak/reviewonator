@@ -62,6 +62,10 @@ export function openWorkspace(container: HTMLElement, options: WorkspaceOptions)
   const browserScrollTo = Element.prototype.scrollTo;
   const browserScrollIntoView = Element.prototype.scrollIntoView;
   const browserFocus = HTMLElement.prototype.focus;
+  const browserSelect = { input: HTMLInputElement.prototype.select, area: HTMLTextAreaElement.prototype.select };
+  const browserCursor = Object.getOwnPropertyDescriptor(document, "activeElement");
+  /** What the workspace gave the cursor to last. */
+  let cursor: Element | null = null;
   const browserObserver = globalThis.IntersectionObserver;
   // The diff asks for the contents of a file when the file comes into view, and the window of a scene that
   // waits its turn is out of view. Told that the browser cannot say what is in view, the diff asks at once.
@@ -169,10 +173,17 @@ export function openWorkspace(container: HTMLElement, options: WorkspaceOptions)
         pointer.dataset.pressing = "";
         await pause(120);
         delete pointer.dataset.pressing;
-        (await appears(find)).click();
+        const pressed = await appears(find);
+        // A browser gives the keyboard to the field of a label that is pressed, so the field itself is pressed.
+        const target = pressed.matches("label") ? pressed.querySelector<HTMLElement>("input") ?? pressed : pressed;
+        // A click takes the cursor out of the field that had it.
+        target.focus();
+        target.click();
       },
       async type(find, text) {
         const field = await reach(find, "start");
+        // The reviewer clicks into the field before writing.
+        field.focus();
         const held = field.value;
         const write = (value: string) => {
           writeValue(field, value);
@@ -280,6 +291,7 @@ export function openWorkspace(container: HTMLElement, options: WorkspaceOptions)
     step = 0;
     stuck = false;
     opened?.server.stop();
+    cursor = null;
     document.querySelector(".film-desk")?.remove();
     // A scene that stands still does not show the workspace waiting for the host either.
     const host = new SampleHost({ pause: still() ? 0 : 900 * pace });
@@ -318,12 +330,17 @@ export function openWorkspace(container: HTMLElement, options: WorkspaceOptions)
   };
 
   // The workspace puts the cursor into a field it opens and on a comment it selects. From inside a frame that
-  // takes the keyboard away from the page around it and scrolls that page to the field, so here the field is
-  // only marked as the one with the cursor, and the stylesheet of the film draws it so.
+  // takes the keyboard away from the page around it and scrolls that page to the field. So here nothing takes
+  // the keyboard: the workspace is told that what it gave the cursor to has it, which is what a dialog asks
+  // before it takes the cursor back, and a field one writes in is marked for the stylesheet of the film.
   HTMLElement.prototype.focus = function (this: HTMLElement) {
-    document.querySelector("[data-film-focus]")?.removeAttribute("data-film-focus");
-    if (this.matches("textarea, input")) this.dataset.filmFocus = "";
+    cursor?.removeAttribute("data-film-focus");
+    cursor = this;
+    if (this.matches("textarea, input:not([type=radio], [type=checkbox])")) this.dataset.filmFocus = "";
   };
+  Object.defineProperty(document, "activeElement", { configurable: true, get: () => (cursor?.isConnected ? cursor : document.body) });
+  // A dialog selects its first field as it opens, and in a browser a field that is selected takes the keyboard too.
+  HTMLInputElement.prototype.select = HTMLTextAreaElement.prototype.select = function () {};
 
   // A scene that stands still does not glide either: what the workspace scrolls to is there at once.
   function glide(allowed: boolean) {
@@ -383,6 +400,11 @@ export function openWorkspace(container: HTMLElement, options: WorkspaceOptions)
       glide(true);
       Element.prototype.scrollIntoView = browserScrollIntoView;
       HTMLElement.prototype.focus = browserFocus;
+      cursor?.removeAttribute("data-film-focus");
+      if (browserCursor) Object.defineProperty(document, "activeElement", browserCursor);
+      else delete (document as { activeElement?: Element | null }).activeElement;
+      HTMLInputElement.prototype.select = browserSelect.input;
+      HTMLTextAreaElement.prototype.select = browserSelect.area;
       globalThis.IntersectionObserver = browserObserver;
       root.unmount();
       pointer.remove();

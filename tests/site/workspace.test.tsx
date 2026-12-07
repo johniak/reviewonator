@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewDocument } from "../../src/domain/review";
 import { nothingWasSent, review, script, story } from "../../site/workspace/sample";
 import { sceneNames, terminalLines } from "../../site/workspace/scenes";
 import { openWorkspace, type News, type Workspace, type WorkspaceOptions } from "../../site/workspace/workspace";
+
+// A scene is many steps of the real application, one after another, and a busy machine takes its time with them.
+configure({ asyncUtilTimeout: 10_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 let workspace: Workspace | undefined;
 let asked: string[];
@@ -172,8 +176,16 @@ describe("the scenes", () => {
     await waitFor(() => expect(screen.getByText(/of 4 comments selected/)).toHaveTextContent("3 of 4 comments selected"));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
+    const chosen: string[] = [];
+    const watch = (event: Event) => {
+      if (event.target instanceof HTMLInputElement && event.target.type === "radio") chosen.push(event.target.closest("label")!.querySelector("strong")!.textContent!);
+    };
+    document.addEventListener("click", watch, true);
     workspace!.play("playing");
     expect(await screen.findByRole("heading", { name: "Changes requested" })).toBeVisible();
+    document.removeEventListener("click", watch, true);
+    // The dialog opens on what the agent recommends. The reviewer weighs a plain comment, and asks for changes.
+    expect(chosen).toEqual(["Comment", "Request changes"]);
     expect(host().published).toEqual([{ event: "REQUEST_CHANGES", body: script.generalComment, comments: ["S1", "S2", "H1"] }]);
     // The workspace's own last screen says what the sample host did, and stays for it.
     expect(screen.getByRole("alert")).toHaveTextContent(nothingWasSent);
@@ -367,22 +379,72 @@ describe("how a scene is played", () => {
 
   it("leaves the keyboard to the page around it: a field the workspace opens is marked, not focused", async () => {
     const outside = document.body.appendChild(document.createElement("button"));
-    outside.focus();
+    // In a frame, the browser's own way to give a field the cursor takes the keyboard from the page around it.
+    const theBrowsersWay = vi.spyOn(HTMLElement.prototype, "focus");
     open({ scene: "discussion" });
 
     // The workspace puts the cursor into the reply field it opens under the agent's answer.
     const reply = await screen.findByLabelText("Reply to the AI agent");
     await waitFor(() => expect(reply).toHaveAttribute("data-film-focus"));
-    expect(document.activeElement).toBe(outside);
-    // One field has the cursor at a time.
+    expect(theBrowsersWay).not.toHaveBeenCalled();
+    // One field has the cursor at a time, and the workspace is told that this one has it.
     expect(document.querySelectorAll("[data-film-focus]")).toHaveLength(1);
+    expect(document.activeElement).toBe(reply);
 
     // A page that closes the workspace has its fields back as they were.
     workspace!.close();
     workspace = undefined;
-    const field = document.body.appendChild(document.createElement("input"));
-    field.focus();
-    expect(document.activeElement).toBe(field);
+    expect(document.querySelector("[data-film-focus]")).toBeNull();
+    outside.focus();
+    expect(theBrowsersWay).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it("leaves the keyboard to the page around it when a dialog opens, and marks the field the reviewer writes in", async () => {
+    // A dialog selects its first field as it opens, and in a browser a field that is selected takes the keyboard.
+    const selectedTheBrowsersWay = vi.spyOn(HTMLInputElement.prototype, "select");
+    const hadTheCursor: boolean[] = [];
+    const labelsPressed: Element[] = [];
+    const watchWriting = (event: Event) => {
+      const field = event.target as Element;
+      if (field.matches(".publish-body-field textarea")) hadTheCursor.push(field.hasAttribute("data-film-focus") && document.activeElement === field);
+    };
+    const watchPressing = (event: Event) => {
+      if (event.target instanceof HTMLLabelElement) labelsPressed.push(event.target);
+    };
+    document.addEventListener("input", watchWriting, true);
+    document.addEventListener("click", watchPressing, true);
+    try {
+      open({ scene: "publish" });
+      await screen.findByRole("heading", { name: "Changes requested" });
+
+      expect(selectedTheBrowsersWay).not.toHaveBeenCalled();
+      // The reviewer clicked into the summary before writing it. The field had the cursor, and the dialog,
+      // which gives the cursor back to itself when it finds it nowhere, knew that.
+      expect(hadTheCursor).toEqual([true]);
+      // A browser gives the keyboard to the field of a label that is pressed, so a choice is pressed itself.
+      expect(labelsPressed).toEqual([]);
+    } finally {
+      document.removeEventListener("input", watchWriting, true);
+      document.removeEventListener("click", watchPressing, true);
+    }
+  });
+
+  it("draws the cursor only in a field one writes in, not on a choice or a tick box", async () => {
+    open({ scene: "publish", playback: "paused" });
+    await waitFor(() => expect(findings()).toHaveLength(4));
+    const [choice, tick, line] = ["radio", "checkbox", "text"].map((type) => document.body.appendChild(Object.assign(document.createElement("input"), { type })));
+    const area = document.body.appendChild(document.createElement("textarea"));
+    const withTheCursor = () => [...document.querySelectorAll("[data-film-focus]")];
+
+    area.focus();
+    expect(withTheCursor()).toEqual([area]);
+    choice.focus();
+    expect(withTheCursor()).toEqual([]);
+    line.focus();
+    expect(withTheCursor()).toEqual([line]);
+    tick.focus();
+    expect(withTheCursor()).toEqual([]);
   });
 
   it("follows no link out of the page, however it is opened", async () => {

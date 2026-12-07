@@ -190,7 +190,9 @@ export const scenes = {
       { after: 700, run: ({ look }) => look(one(".publish-body-field")) },
       { after: 200, run: ({ type }) => type(one<HTMLTextAreaElement>(".publish-body-field textarea"), script.generalComment) },
       { after: 500, run: ({ look }) => look(one(".event-options")) },
-      { after: 200, run: ({ press }) => press(one(".event-options .event-request_changes")) },
+      // The dialog opens on what the agent recommends. The reviewer weighs a plain comment, and asks for changes.
+      { after: 300, run: ({ press }) => press(one(".event-options .event-comment")) },
+      { after: 900, run: ({ press }) => press(one(".event-options .event-request_changes")) },
       { after: 500, run: ({ look }) => look(one(".publish-dialog .dialog-footer")) },
       { after: 200, run: ({ press }) => press(one(".publish-confirmation input")) },
       { after: 500, run: ({ press }) => press(one(".publish-button")) },
