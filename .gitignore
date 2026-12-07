@@ -1,6 +1,7 @@
 node_modules/
 dist/
 web-dist/
+site-dist/
 .DS_Store
 .env
 .env.*

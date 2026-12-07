@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Reviewonator: AI review, human decision</title>
+    <meta name="description" content="Reviewonator opens an AI review of a GitHub pull request or GitLab merge request as a workspace on your own machine. You decide what gets published." />
+    <meta property="og:title" content="Reviewonator: AI review, human decision" />
+    <meta property="og:description" content="An AI review of your pull request, opened as a local workspace. Nothing is published until you confirm it." />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="../web/favicon.svg" type="image/svg+xml" />
+    <script>
+      // Apply the theme before the first paint. Kept in sync with site/appearance.ts.
+      (function () {
+        var saved = {};
+        try { saved = JSON.parse(localStorage.getItem("reviewonator-page")) || {}; } catch (error) {}
+        var theme = saved.theme === "light" || saved.theme === "dark"
+          ? saved.theme
+          : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme);
+        document.documentElement.setAttribute("data-palette", saved.palette === "slate" ? "slate" : "copper");
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

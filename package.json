@@ -30,10 +30,12 @@
     "build": "bun run build:web && bun run build:cli",
     "build:web": "vite build && bun scripts/prepare-web.ts",
     "build:cli": "bun build --compile --minify --target=bun src/cli.ts --outfile dist/reviewonator",
+    "build:site": "vite build -c vite.site.config.ts",
+    "dev:site": "vite -c vite.site.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun run build:web && vitest run",
     "test:watch": "vitest",
-    "check": "bun run typecheck && bun run test && bun run build"
+    "check": "bun run typecheck && bun run test && bun run build && bun run build:site"
   },
   "dependencies": {
     "@pierre/diffs": "^1.2.12",

@@ -17,5 +17,5 @@
     "jsx": "react-jsx",
     "types": ["bun-types", "vitest/globals"]
   },
-  "include": ["src", "web", "tests", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src", "web", "site", "tests", "vite.config.ts", "vite.site.config.ts", "vitest.config.ts"]
 }
