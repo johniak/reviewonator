@@ -49,6 +49,18 @@ function open(options: WorkspaceOptions): Workspace {
 }
 
 const findings = () => [...document.querySelectorAll(".finding-list button")];
+/**
+ * Waits for a part of the workspace by its place in the page. A search by role or label reads the whole page
+ * again at every change of it, and a scene that plays changes it all the time.
+ */
+async function shown(selector: string): Promise<HTMLElement> {
+  await waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
+  return document.querySelector<HTMLElement>(selector)!;
+}
+/** Waits for the workspace's last screen, after a change request. */
+async function published(): Promise<HTMLElement> {
+  return within(await shown(".completion-screen")).getByRole("heading", { name: "Changes requested" });
+}
 const card = (id: string) => document.getElementById(`review-comment-${id}`)!;
 const pointer = () => document.querySelector<HTMLElement>(".film-pointer")!;
 /** A review as a session holds it after a scene: the session numbers the messages of a discussion itself. */
@@ -118,6 +130,7 @@ describe("the scenes", () => {
   it("show the agent's note arriving while the review goes on", async () => {
     const { session } = open({ scene: "briefing" });
 
+    await shown(".briefing-text");
     expect(await screen.findByRole("heading", { level: 3, name: "Rozjazd z ticketem" })).toBeVisible();
     expect(session().review.briefing).toEqual(review.briefing);
     expect(session().snapshot().reviewing).not.toBeNull();
@@ -182,7 +195,7 @@ describe("the scenes", () => {
     };
     document.addEventListener("click", watch, true);
     workspace!.play("playing");
-    expect(await screen.findByRole("heading", { name: "Changes requested" })).toBeVisible();
+    expect(await published()).toBeVisible();
     document.removeEventListener("click", watch, true);
     // The dialog opens on what the agent recommends. The reviewer weighs a plain comment, and asks for changes.
     expect(chosen).toEqual(["Comment", "Request changes"]);
@@ -309,7 +322,7 @@ describe("how a scene is played", () => {
     // The browser's own way to bring something into view goes on through a frame, into the page that holds it.
     const throughTheFrame = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     open({ scene: "publish" });
-    await screen.findByRole("heading", { name: "Changes requested" });
+    await published();
 
     // Stands in for the layout the test browser does not do: a list of 900 pixels in a room of 300.
     const list = document.body.appendChild(document.createElement("div"));
@@ -384,6 +397,7 @@ describe("how a scene is played", () => {
     open({ scene: "discussion" });
 
     // The workspace puts the cursor into the reply field it opens under the agent's answer.
+    await shown("#review-comment-S1 .finding-discussion-agent");
     const reply = await screen.findByLabelText("Reply to the AI agent");
     await waitFor(() => expect(reply).toHaveAttribute("data-film-focus"));
     expect(theBrowsersWay).not.toHaveBeenCalled();
@@ -416,7 +430,7 @@ describe("how a scene is played", () => {
     document.addEventListener("click", watchPressing, true);
     try {
       open({ scene: "publish" });
-      await screen.findByRole("heading", { name: "Changes requested" });
+      await published();
 
       expect(selectedTheBrowsersWay).not.toHaveBeenCalled();
       // The reviewer clicked into the summary before writing it. The field had the cursor, and the dialog,
