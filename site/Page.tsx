@@ -1,8 +1,8 @@
-import { ArrowUpRight } from "lucide-react";
 import markDark from "../web/brand/mark-dark.png";
 import markLight from "../web/brand/mark-light.png";
 import { useAppearance } from "./appearance";
 import { links } from "./content";
+import { GitHubMark } from "./GitHubMark";
 import { Features } from "./sections/Features";
 import { Footer } from "./sections/Footer";
 import { FullSize } from "./sections/FullSize";
@@ -24,7 +24,7 @@ const chapters: Chapter[] = [
         </p>
         <div className="actions">
           <a className="button" href="#install">Install Reviewonator</a>
-          <a className="text-link" href={links.repository}>View on GitHub <ArrowUpRight aria-hidden="true" size={16} /></a>
+          <a className="text-link" href={links.repository}><GitHubMark /> View on GitHub</a>
         </div>
         <p className="note">For Claude Code and Codex. GitHub pull requests and GitLab merge requests.</p>
       </>

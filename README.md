@@ -16,6 +16,8 @@ Reviewonator supports Claude Code and Codex through one shared review workflow. 
   <img src="docs/assets/reviewonator-diff.png" width="1280" alt="Reviewonator review workspace showing About this PR, changed code, a private discussion, and inline findings">
 </p>
 
+**[Watch Reviewonator play a review in your browser](https://johniak.github.io/reviewonator/)**: the real workspace on a sample pull request, with nothing to install and nothing sent anywhere.
+
 See the [feature guide](docs/features.md) for a visual walkthrough of the review workspace, comment decisions, pull request discussion, and safe publishing flow.
 
 ## Why Reviewonator?

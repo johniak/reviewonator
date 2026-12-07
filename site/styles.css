@@ -71,6 +71,7 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
 }
 .button:active { transform: scale(0.97); }
 .text-link { display: inline-flex; align-items: center; gap: 4px; color: var(--pc-fg-default); font-weight: 600; text-underline-offset: 4px; }
+.text-link .github-mark { flex: none; margin-right: 4px; }
 @media (hover: hover) and (pointer: fine) {
   .button:hover { background: color-mix(in srgb, var(--pc-accent) 86%, var(--pc-fg-default)); }
   .text-link:hover, .site-nav nav a:hover { color: var(--pc-accent); }

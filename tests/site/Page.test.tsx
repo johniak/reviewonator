@@ -34,6 +34,18 @@ describe("the page about Reviewonator", () => {
     expect(heading.nextElementSibling).toHaveTextContent(/opens an AI review of your pull request as a workspace on your own machine/);
   });
 
+  it("shows GitHub's mark on the link to the repository", () => {
+    renderPage();
+    const link = screen.getByRole("link", { name: "View on GitHub" });
+    expect(link).toHaveAttribute("href", links.repository);
+    // The mark is a picture beside the words: the words stay the name of the link.
+    expect(link.querySelector("svg.github-mark")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("is linked from the README, at the address GitHub Pages serves it from", () => {
+    expect(readFileSync("README.md", "utf8")).toContain("(https://johniak.github.io/reviewonator/)");
+  });
+
   it("links to no other site than the project's own repository", () => {
     renderPage();
     const addresses = [...document.querySelectorAll("a[href]")].map((link) => link.getAttribute("href")!);
