@@ -95,10 +95,11 @@ describe("the window that stays in view on a wide screen", () => {
   function size() {
     const sizes = (element: HTMLElement) =>
       element.classList.contains("stage-figure") ? { offsetWidth: 800, offsetLeft: 520, offsetTop: 80 }
+        : element.classList.contains("window") ? { offsetHeight: 532 }
         : element.classList.contains("scene-film") ? { clientWidth: 800, clientHeight: 500 }
           : element === document.documentElement ? { clientWidth: 1440 }
             : {};
-    for (const property of ["offsetWidth", "offsetLeft", "offsetTop", "clientWidth", "clientHeight"] as const) {
+    for (const property of ["offsetWidth", "offsetHeight", "offsetLeft", "offsetTop", "clientWidth", "clientHeight"] as const) {
       vi.spyOn(HTMLElement.prototype, property, "get").mockImplementation(function (this: HTMLElement) {
         return (sizes(this) as Record<string, number>)[property] ?? 0;
       });
@@ -136,11 +137,11 @@ describe("the window that stays in view on a wide screen", () => {
     renderWide();
     expect(await shown()).toEqual(["hero", "start"]);
     // The scene that waits is cut away whole: nothing of it shows.
-    expect(scenes().map((scene) => scene.style.clipPath)).toEqual(["", "inset(500px 0 0 0)"]);
+    expect(scenes().map((scene) => scene.style.clipPath)).toEqual(["", "inset(100% 0 0 0)"]);
 
     scrollTo(2);
     await waitFor(async () => expect(await shown()).toEqual(["start", "briefing", "discussion"]));
-    expect(scenes().map((scene) => scene.style.clipPath)).toEqual(["", "", "inset(500px 0 0 0)"]);
+    expect(scenes().map((scene) => scene.style.clipPath)).toEqual(["", "", "inset(100% 0 0 0)"]);
   });
 
   it("begins the next scene on the line where its chapter begins", async () => {
@@ -168,7 +169,7 @@ describe("the window that stays in view on a wide screen", () => {
       painted.splice(0).forEach((frame) => frame(0));
 
       expect(scenes()).toHaveLength(3);
-      expect(scenes().map((scene) => scene.style.clipPath)).toEqual(["", "inset(200px 0 0 0)", "inset(500px 0 0 0)"]);
+      expect(scenes().map((scene) => scene.style.clipPath)).toEqual(["", "inset(200px 0 0 0)", "inset(100% 0 0 0)"]);
     } finally {
       environment.IS_REACT_ACT_ENVIRONMENT = true;
     }
@@ -230,13 +231,18 @@ describe("the window that stays in view on a wide screen", () => {
     size();
     renderWide();
     const stage = document.querySelector<HTMLElement>(".stage-pinned")!;
-    // The first words end 420 pixels down the page, and the window stays 80 pixels under the top of the screen.
-    const pose = (pixels: number) => heroPose({ figure: { left: 580, top: 80, width: 800 }, screen: 1440, margin: 60, top: 468, scrolled: pixels });
+    // The first words end 420 pixels down the page, and the window begins 32 pixels under them. The screen is
+    // 900 pixels high and keeps 40 pixels of air under the window, which stays 80 pixels under its top.
+    const pose = (pixels: number) =>
+      heroPose({ figure: { left: 580, top: 80, width: 800, height: 532 }, screen: 1440, margin: 60, top: 452, room: 900 - 452 - 40, scrolled: pixels });
 
     const opening = pose(0);
     expect(figure().style.transform).toBe(`translate(${opening.x}px, ${opening.y}px) scale(${opening.scale})`);
-    expect(opening.scale).toBeGreaterThan(1);
+    // All of the window is on the screen under the words: it is 532 pixels high where it stays.
+    expect(452 + 532 * opening.scale).toBeCloseTo(900 - 40);
     expect(stage.style.getPropertyValue("--settled")).toBe("0");
+    // The scene of the next chapter is in the page already. It is cut away whole, however small the window is shown.
+    expect(scenes().map((scene) => scene.style.clipPath)).toEqual(["", "inset(100% 0 0 0)"]);
 
     scrollBy(200);
     const onTheWay = pose(200);

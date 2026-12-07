@@ -6,6 +6,7 @@
 :root {
   --frame: clamp(20px, 4.4vw, 72px);
   --text-display: clamp(2.6rem, 4.5vw, 4.1rem);
+  --text-opening: clamp(2.25rem, 3.3vw, 3.25rem);
   --text-title: clamp(1.9rem, 3.1vw, 2.75rem);
   --text-lead: clamp(1.125rem, 1.45vw, 1.3rem);
   --text-body: 1.0625rem;
@@ -114,9 +115,19 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
 .stage-pinned .scene { position: absolute; inset: 0; }
 /* The page opens with the window in the middle, under the first words, and the window goes to the side while
    they scroll away (heroPose in site/stage/frame.ts). What stands beside the window comes in as it arrives. */
-.stage-pinned[data-opening] .chapter:first-child .chapter-part:first-child { align-items: flex-start; padding-top: calc(var(--nav-height) + clamp(20px, 5svh, 56px)); }
-.stage-pinned[data-opening] .chapter:first-child .chapter-part:first-child .chapter-copy { width: 100%; max-width: 60rem; }
-.stage-pinned[data-opening] .chapter:first-child .lead { max-width: 44rem; }
+.stage-pinned[data-opening] .chapter:first-child .chapter-part:first-child { align-items: flex-start; padding-top: calc(var(--nav-height) + clamp(12px, 3svh, 32px)); }
+/* The first words are short, so the window under them fits on the screen whole: what the page says at the
+   left, what a visitor can do at the right. */
+.stage-pinned[data-opening] .chapter:first-child .chapter-part:first-child .chapter-copy {
+  width: 100%;
+  max-width: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px clamp(32px, 5vw, 96px);
+}
+.stage-pinned[data-opening] .chapter:first-child h1 { grid-column: 1; align-self: end; font-size: var(--text-opening); }
+.stage-pinned[data-opening] .chapter:first-child .lead { grid-column: 1; max-width: 52rem; }
+.stage-pinned[data-opening] .chapter:first-child .actions { grid-column: 2; grid-row: 1; align-self: end; justify-content: flex-end; margin-top: 0; }
+.stage-pinned[data-opening] .chapter:first-child .note { grid-column: 2; grid-row: 2; justify-self: end; max-width: 21rem; text-align: right; }
 .stage-pinned[data-opening] :is(.stage-controls, .chapter-more) { opacity: calc((var(--settled, 0) - 0.6) * 2.5); }
 
 .seam-edge { position: absolute; inset: 0 0 auto; height: 1px; /* taste-skill-ignore: a line inside the window */ background: var(--pc-border-strong); pointer-events: none; }

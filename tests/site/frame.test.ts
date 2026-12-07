@@ -45,15 +45,27 @@ describe("the camera of a scene", () => {
 });
 
 describe("the window under the first words of the page", () => {
-  // The window stays 800 pixels wide at the right of a screen 1400 wide, 80 pixels from its top.
-  const stage = { figure: { left: 540, top: 80, width: 800 }, screen: 1400, margin: 60, top: 420 };
+  // The window stays 800 by 600 pixels at the right of a screen 1400 wide, 80 pixels from its top. Under the
+  // first words, 420 pixels down the page, the screen has 450 pixels of height for it.
+  const stage = { figure: { left: 540, top: 80, width: 800, height: 600 }, screen: 1400, margin: 60, top: 420, room: 450 };
 
-  it("stands in the middle of the screen, larger, while the page is at its top", () => {
+  it("stands in the middle of the screen, whole, while the page is at its top", () => {
     const pose = heroPose({ ...stage, scrolled: 0 });
-    // 86% of the room between the margins.
-    expect(pose.scale).toBeCloseTo(1100.8 / 800);
-    expect(540 + pose.x).toBeCloseTo((1400 - 1100.8) / 2);
+    // As large as the height under the words lets it be: 450 of its 600 pixels.
+    expect(pose.scale).toBeCloseTo(0.75);
+    expect(540 + pose.x).toBeCloseTo((1400 - 600) / 2);
     expect(pose).toMatchObject({ y: 340, settled: 0 });
+  });
+
+  it("is larger than where it stays on a screen with the room, but never wider than 86% of the page or than a desk", () => {
+    expect(heroPose({ ...stage, room: 2000, scrolled: 0 }).scale).toBeCloseTo(1100.8 / 800);
+    const wide = heroPose({ figure: { left: 1500, top: 80, width: 1240, height: 760 }, screen: 2800, margin: 60, top: 420, room: 2000, scrolled: 0 });
+    expect(wide.scale).toBeCloseTo(1440 / 1240);
+  });
+
+  it("is never smaller than six tenths of where it stays, on a screen too short to show it whole", () => {
+    expect(heroPose({ ...stage, room: 120, scrolled: 0 }).scale).toBeCloseTo(0.6);
+    expect(heroPose({ ...stage, room: -40, scrolled: 0 }).scale).toBeCloseTo(0.6);
   });
 
   it("rides up with the page, and goes to the side on that way", () => {
@@ -69,10 +81,21 @@ describe("the window under the first words of the page", () => {
     expect(heroPose({ ...stage, scrolled: 900 })).toEqual({ x: 0, y: 0, scale: 1, settled: 1 });
   });
 
-  it("is never wider than a desk, and never smaller than where it stays", () => {
-    const wide = heroPose({ figure: { left: 1500, top: 80, width: 1240 }, screen: 2800, margin: 60, top: 420, scrolled: 0 });
-    expect(wide.scale).toBeCloseTo(1440 / 1240);
-    const tight = heroPose({ figure: { left: 60, top: 80, width: 1000 }, screen: 1120, margin: 60, top: 420, scrolled: 0 });
-    expect(tight.scale).toBe(1);
+  it("takes 320 pixels of the page to go to its side where the way up is shorter than that", () => {
+    // On a tall screen the window begins close to where it stays: 40 pixels under it.
+    const tall = { ...stage, top: 120 };
+    expect(heroPose({ ...tall, scrolled: 0 }).y).toBe(40);
+    const half = heroPose({ ...tall, scrolled: 160 });
+    expect(half.y).toBe(20);
+    expect(half.settled).toBeCloseTo(0.5);
+    expect(heroPose({ ...tall, scrolled: 319 }).settled).toBeLessThan(1);
+    expect(heroPose({ ...tall, scrolled: 320 })).toEqual({ x: 0, y: 0, scale: 1, settled: 1 });
+  });
+
+  it("comes down to where it stays on a screen so tall that it begins above that place", () => {
+    const taller = { ...stage, figure: { ...stage.figure, top: 300 }, top: 200 };
+    expect(heroPose({ ...taller, scrolled: 0 }).y).toBe(-100);
+    expect(heroPose({ ...taller, scrolled: 160 }).y).toBe(-50);
+    expect(heroPose({ ...taller, scrolled: 320 })).toEqual({ x: 0, y: 0, scale: 1, settled: 1 });
   });
 });

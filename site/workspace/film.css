@@ -49,8 +49,10 @@ textarea[data-film-focus], input[data-film-focus] { border-color: var(--pc-accen
   transition: opacity 260ms ease;
 }
 .film-desk[data-leaving] { opacity: 0; }
+/* The terminal, drawn as Claude Code draws its screen. Its row is 22 pixels high, and a line of the prompt's
+   frame runs through the middle of a row, as a line drawn with characters does. */
 .film-terminal {
-  width: min(680px, 88vw);
+  width: min(720px, 88vw);
   overflow: hidden;
   border-radius: var(--pc-radius-lg);
   background: var(--pc-fg-default);
@@ -60,9 +62,19 @@ textarea[data-film-focus], input[data-film-focus] { border-color: var(--pc-accen
 [data-theme="dark"] .film-terminal { background: var(--pc-bg-subtle); color: var(--pc-fg-default); border: var(--pc-border-width) solid var(--pc-border-strong); }
 .film-terminal-bar { display: flex; gap: 7px; padding: 12px 14px 8px; }
 .film-terminal-bar i { width: 10px; height: 10px; border-radius: var(--pc-radius-pill); background: currentColor; opacity: 0.28; }
-.film-terminal-lines { min-height: 132px; display: grid; align-content: start; gap: 6px; padding: 6px 18px 22px; overflow-wrap: anywhere; }
-.film-terminal-prompt b { font-weight: 600; opacity: 0.6; }
-.film-terminal-prompt:not([data-sent])::after {
+/* The screen has its height from the start: the camera looks at the terminal once, before anything is said. */
+.film-terminal-screen { box-sizing: border-box; height: 286px; padding: 6px 18px 0; overflow: hidden; overflow-wrap: anywhere; }
+.film-terminal-head { display: grid; margin: 0 0 22px; }
+.film-terminal-head span, .film-terminal-hint { opacity: 0.56; }
+.film-terminal-lines { display: grid; gap: 22px; }
+.film-terminal-lines:not(:empty) { margin-bottom: 22px; }
+.film-terminal-lines p { margin: 0; }
+/* What the reviewer said stands on a band across the screen. */
+.film-terminal-lines .film-terminal-said { margin-inline: -18px; padding-inline: 18px; background: color-mix(in srgb, currentColor 9%, transparent); }
+.film-terminal-said b, .film-terminal-prompt b { font-weight: 400; opacity: 0.56; }
+.film-terminal-printed b { font-weight: 400; }
+.film-terminal-prompt { margin: 11px 0 0; padding-block: 11px; border-block: 1px solid color-mix(in srgb, currentColor 36%, transparent); }
+.film-terminal-prompt::after {
   content: "";
   display: inline-block;
   width: 8px;
@@ -72,7 +84,7 @@ textarea[data-film-focus], input[data-film-focus] { border-color: var(--pc-accen
   background: currentColor;
   animation: film-caret 1s steps(1) infinite;
 }
-.film-terminal-printed { opacity: 0.72; }
+.film-terminal-hint { margin: 11px 0 0; padding-left: 2ch; }
 @keyframes film-caret { 50% { opacity: 0; } }
 
 /* A scene that stands still, for a visitor who asked for less motion, shows its end and not the way to it. */

@@ -162,6 +162,12 @@ export function openWorkspace(container: HTMLElement, options: WorkspaceOptions)
       return appears(find);
     }
     const terminal = () => document.querySelector(".film-terminal");
+    /** Adds a line to the conversation in the terminal, behind the mark Claude Code puts before such a line. */
+    const say = (kind: string, mark: string, words: string) => {
+      const line = Object.assign(document.createElement("p"), { className: kind });
+      line.append(Object.assign(document.createElement("b"), { textContent: mark }), ` ${words}`);
+      document.querySelector(".film-terminal-lines")!.append(line);
+    };
     return {
       agent,
       appears,
@@ -216,11 +222,13 @@ export function openWorkspace(container: HTMLElement, options: WorkspaceOptions)
             await pause(26);
           }
           await pause(320);
-          typed.parentElement!.dataset.sent = "";
+          // Sent, it goes up into the conversation, and the prompt is empty again.
+          typed.textContent = "";
+          say("film-terminal-said", "\u276F", command);
         },
         async print(line) {
-          (await appears(terminal)).querySelector(".film-terminal-lines")!
-            .append(Object.assign(document.createElement("span"), { className: "film-terminal-printed", textContent: line }));
+          await appears(terminal);
+          say("film-terminal-printed", "\u25CF", line);
         },
         async close() {
           const desk = document.querySelector<HTMLElement>(".film-desk");
@@ -275,13 +283,21 @@ export function openWorkspace(container: HTMLElement, options: WorkspaceOptions)
     element.textContent = JSON.stringify(preferences);
   }
 
-  /** The terminal a review is started from: a prompt, and room for what Reviewonator prints. It covers the workspace. */
+  /**
+   * The terminal a review is started from, drawn as Claude Code draws its screen: its name and the folder, the
+   * conversation, the prompt between two lines, and the hint under it. It covers the workspace.
+   */
   function showTerminal() {
     const desk = Object.assign(document.createElement("div"), { className: "film-desk" });
     desk.innerHTML = `
-      <div class="film-terminal" role="img" aria-label="A terminal">
+      <div class="film-terminal" role="img" aria-label="A terminal with Claude Code">
         <div class="film-terminal-bar"><i></i><i></i><i></i></div>
-        <div class="film-terminal-lines"><span class="film-terminal-prompt"><b>&gt;</b> <span class="film-terminal-typed"></span></span></div>
+        <div class="film-terminal-screen">
+          <p class="film-terminal-head"><b>Claude Code</b><span>~/widgets</span></p>
+          <div class="film-terminal-lines"></div>
+          <p class="film-terminal-prompt"><b>\u276F</b> <span class="film-terminal-typed"></span></p>
+          <p class="film-terminal-hint">? for shortcuts</p>
+        </div>
       </div>`;
     document.body.append(desk);
   }

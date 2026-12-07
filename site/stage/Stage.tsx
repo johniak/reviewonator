@@ -93,7 +93,9 @@ function PinnedStage({ chapters, appearance, reduced, paused, onPausedChange, st
   const cut = (scene: HTMLDivElement | null, index: number) => {
     sceneElements.current[index] = scene;
     const inset = insets.current[index] ?? (index === 0 ? 0 : height.current);
-    if (scene) scene.style.clipPath = inset > 0 ? `inset(${Number.isFinite(inset) ? `${inset}px` : "100%"} 0 0 0)` : "";
+    // A scene whose line has not reached the window is cut away whole, at whatever size the window is shown:
+    // under the first words of the page it is smaller than where it stays.
+    if (scene) scene.style.clipPath = inset <= 0 ? "" : inset >= height.current ? "inset(100% 0 0 0)" : `inset(${inset}px 0 0 0)`;
   };
 
   useEffect(() => {
@@ -107,15 +109,19 @@ function PinnedStage({ chapters, appearance, reduced, paused, onPausedChange, st
       setArrived(reduced || wide === 0);
       if (reduced || wide === 0) return;
       const words = first.querySelector(".chapter-copy")!.getBoundingClientRect();
+      // The window begins a little under the words, and the screen keeps some air under it.
+      const top = words.bottom - around.top + 32;
       const { x, y, scale, settled } = heroPose({
         figure: {
           left: pin.current.getBoundingClientRect().left + figure.current.offsetLeft,
           top: figure.current.offsetTop,
           width: wide,
+          height: figure.current.querySelector<HTMLElement>(".window")!.offsetHeight,
         },
         screen: document.documentElement.clientWidth,
         margin: words.left,
-        top: words.bottom - around.top + 48,
+        top,
+        room: window.innerHeight - top - 40,
         scrolled: Math.max(-around.top, 0),
       });
       figure.current.style.transform = settled === 1 ? "" : `translate(${x}px, ${y}px) scale(${scale})`;

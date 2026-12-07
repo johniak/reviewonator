@@ -39,28 +39,37 @@ export function cameraTransform(size: FrameSize, shot: Shot | null): { x: number
   };
 }
 
+/** The smallest the window is shown under the first words, as a part of the size it stays at. */
+const smallest = 0.6;
+/** The least the page scrolls while the window goes to its side, so that it never jumps there. */
+const leastWay = 320;
+
 /**
  * Where the window stands while the first words of the page scroll away, as a move and a scale from where it
- * stays beside the chapters (`figure`, with its top left corner as the origin). With the page at its top the
- * window is in the middle of the screen under the first words, at `top`, and larger. It rides up with the page,
- * and on that way it goes to the side and to its own size, so it arrives where it stays all at once.
- * `settled` says how far that is done, from 0 to 1.
+ * stays beside the chapters (`figure`, with its top left corner as the origin, and the height of the window
+ * itself). With the page at its top the window is in the middle of the screen under the first words, at `top`,
+ * and as large as the `room` there lets it be shown whole: the height the screen has for it. On a screen too
+ * short for that it is cut by the edge of the screen. On its way it goes to the side and to its own size, so it
+ * arrives where it stays all at once. `settled` says how far that is done, from 0 to 1.
  */
-export function heroPose({ figure, screen, margin, top, scrolled }: {
-  figure: { left: number; top: number; width: number };
+export function heroPose({ figure, screen, margin, top, room, scrolled }: {
+  figure: { left: number; top: number; width: number; height: number };
   /** The width of the screen, and the margin the page keeps at each side of it. */
   screen: number;
   margin: number;
   top: number;
+  room: number;
   scrolled: number;
 }): { x: number; y: number; scale: number; settled: number } {
-  const width = Math.max(Math.min((screen - 2 * margin) * 0.86, desk), figure.width);
-  const way = Math.max(top - figure.top, 1);
-  const progress = clamp(scrolled / way, 0, 1);
+  const whole = figure.height > 0 ? (figure.width * room) / figure.height : Infinity;
+  const width = Math.max(Math.min((screen - 2 * margin) * 0.86, desk, whole), figure.width * smallest);
+  // The window rides up with the page. Where that way is short, or leads down, it takes the least way instead.
+  const rise = top - figure.top;
+  const progress = clamp(scrolled / Math.max(rise, leastWay), 0, 1);
   const settled = progress * progress * (3 - 2 * progress);
   return {
     x: ((screen - width) / 2 - figure.left) * (1 - settled) || 0,
-    y: Math.max(way - scrolled, 0),
+    y: rise * (1 - progress) || 0,
     scale: 1 + (width / figure.width - 1) * (1 - settled),
     settled,
   };

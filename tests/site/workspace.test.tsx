@@ -106,16 +106,36 @@ describe("the scenes", () => {
 
   it("start in a terminal, where the reviewer types the command, and Reviewonator opens while the agent still reads", async () => {
     const { session } = open({ scene: "start", playback: "paused" });
-    const terminal = await screen.findByRole("img", { name: "A terminal" });
-    expect(terminal).toHaveTextContent(/^>\s*$/);
+    const terminal = await screen.findByRole("img", { name: "A terminal with Claude Code" });
+    const prompt = terminal.querySelector(".film-terminal-prompt")!;
+    const said = () => [...terminal.querySelectorAll(".film-terminal-lines > *")].map((line) => line.textContent);
+    // Nothing is typed yet, and nothing was said.
+    expect(prompt).toHaveTextContent(/^\u276F\s*$/);
+    expect(said()).toEqual([]);
 
     workspace!.play("playing");
     await waitFor(() => expect(terminal).not.toBeInTheDocument());
-    expect(terminal).toHaveTextContent(terminalLines.command);
-    expect(terminal).toHaveTextContent(terminalLines.ready);
+    // What the reviewer typed went up into the conversation, and Reviewonator's line came under it.
+    expect(said()).toEqual([`\u276F ${terminalLines.command}`, `\u25CF ${terminalLines.ready}`]);
+    expect(prompt).toHaveTextContent(/^\u276F\s*$/);
     expect(await screen.findByText("AI reviewing")).toBeVisible();
     expect(session().snapshot().reviewing).not.toBeNull();
     expect(session().review.comments).toEqual([]);
+  });
+
+  it("draw the terminal as Claude Code draws its screen: its name, the prompt between two lines, the hint under it", async () => {
+    open({ scene: "start", playback: "paused" });
+    const terminal = await screen.findByRole("img", { name: "A terminal with Claude Code" });
+    const prompt = terminal.querySelector(".film-terminal-prompt")!;
+
+    expect(terminal.querySelector(".film-terminal-head")).toHaveTextContent("Claude Code");
+    expect(prompt.nextElementSibling).toHaveTextContent("? for shortcuts");
+    // A line above the prompt and one under it, and none at its sides.
+    expect(readFileSync("site/workspace/film.css", "utf8")).toMatch(/\.film-terminal-prompt \{[^}]*border-block:/);
+    // The window keeps its height while the conversation grows, so the camera that looked at it once still has all of it.
+    expect(readFileSync("site/workspace/film.css", "utf8")).toMatch(/\.film-terminal-screen \{[^}]*\bheight:/);
+    // The workspace under the terminal has opened by now, so the test can close it.
+    expect(await screen.findByText("AI reviewing")).toBeInTheDocument();
   });
 
   it("type /rr and the number of the pull request the window then shows, and print what Reviewonator prints", () => {
