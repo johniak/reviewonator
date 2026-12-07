@@ -196,6 +196,27 @@ describe("the window that stays in view on a wide screen", () => {
     expect(within(below).getByRole("button", { name: "Review and publish" })).toBeEnabled();
   });
 
+  it("has the next scene in the page before the frame in which its line enters the window is painted", () => {
+    const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((frame) => frames.push(frame));
+    screens.wide();
+    layOut([0, 900, 1800, 2700, 3600, 4500]);
+    render(<Page />);
+    try {
+      // As in a browser: nothing waits for the page to settle, and the frame is painted when its callbacks return.
+      environment.IS_REACT_ACT_ENVIRONMENT = false;
+      layOut([-500, 400, 1300, 2200, 3100, 4000]);
+      fireEvent.scroll(window);
+      frames.splice(0).forEach((frame) => frame(0));
+
+      expect(scenes()).toHaveLength(2);
+      expect(scenes()[1].style.clipPath).toBe("inset(200px 0 0 0)");
+    } finally {
+      environment.IS_REACT_ACT_ENVIRONMENT = true;
+    }
+  });
+
   it("plays the scene of the chapter in view, and holds it while the visitor has paused it", () => {
     vi.useFakeTimers();
     try {
@@ -215,6 +236,64 @@ describe("the window that stays in view on a wide screen", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("keeps a scene as it was when the next one takes the window over, while part of it can still be seen", () => {
+    vi.useFakeTimers();
+    try {
+      screens.wide();
+      layOut([0, 900, 1800, 2700, 3600, 4500]);
+      render(<Page />);
+      pass(3_000);
+      expect(scenes()[0]).toHaveTextContent("3 pending · 0 included · 0 rejected");
+
+      // The second chapter begins 100px below the top of the window: its scene has the window, the first shows 100px.
+      layOut([-600, 300, 1200, 2100, 3000, 3900]);
+      fireEvent.scroll(window);
+      pass(100);
+
+      expect(scenes().map((scene) => scene.inert)).toEqual([true, false]);
+      expect(scenes()[0]).toHaveTextContent("3 pending · 0 included · 0 rejected");
+      pass(30_000);
+      expect(scenes()[0]).toHaveTextContent("3 pending · 0 included · 0 rejected");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens a discussion at its end and glides down to each message that arrives", () => {
+    vi.useFakeTimers();
+    const glided = vi.spyOn(Element.prototype, "scrollTo");
+    try {
+      screens.wide();
+      layOut([-2700, -1800, -900, 0, 900, 1800]);
+      render(<Page />);
+      pass(100);
+      const [talk] = scenes();
+      expect(within(talk).queryByText("Private discussion")).not.toBeInTheDocument();
+      expect(glided).not.toHaveBeenCalled();
+
+      pass(1_800);
+      expect(within(talk).getByText("Private discussion")).toBeInTheDocument();
+      expect(glided).toHaveBeenLastCalledWith({ top: expect.any(Number), behavior: "smooth" });
+      expect(glided.mock.contexts.at(-1)).toBe(talk.querySelector(".scene-canvas"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("jumps to the finding the visitor picks, which is other content and not more of the same", async () => {
+    const glided = vi.spyOn(Element.prototype, "scrollTo");
+    screens.wide();
+    layOut([-3600, -2700, -1800, -900, 0, 900]);
+    render(<Page />);
+    const scene = await waitFor(() => scenes().find((scene) => !scene.inert && /comments selected/.test(scene.textContent!))!);
+    expect(scene).not.toHaveTextContent("is never read, so turning it off changes nothing");
+
+    await userEvent.click(within(scene).getByRole("button", { name: /S3/ }));
+
+    expect(scene).toHaveTextContent("is never read, so turning it off changes nothing");
+    expect(glided).not.toHaveBeenCalled();
   });
 
   it("goes to the next and the previous chapter from its buttons", async () => {

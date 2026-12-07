@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { links } from "../../site/content";
 import { Page } from "../../site/Page";
 import { shots } from "../../site/sections/FullSize";
+import { published } from "../../site/sections/HowItWorks";
 import { ways } from "../../site/sections/Install";
 import { askForLessMotion, preferDark, provideStorage, resetBrowser, screens, watchTheScreen } from "./browser";
 
@@ -58,19 +59,38 @@ describe("the page about Reviewonator", () => {
   });
 });
 
+describe("the end of the path", () => {
+  it("shows the one line the command prints for the agent, as the application shapes it", () => {
+    renderPage();
+    const steps = within(screen.getByRole("region", { name: "One command starts it" })).getAllByRole("listitem");
+    const line = steps.at(-1)!.querySelector("pre")!.textContent!;
+    expect(line).not.toContain("\n");
+    expect(JSON.parse(line)).toEqual(published);
+    // The same answer the stand-in for GitHub gives in the end-to-end tests.
+    expect(readFileSync("tests/e2e/fixtures/gh", "utf8")).toContain(`"html_url":"${published.status === "published" && published.review.url}"`);
+  });
+});
+
 describe("the workspace at full size", () => {
   it("shows the screenshot the visitor chose, with words for what is in it", async () => {
     renderPage();
     const gallery = within(screen.getByRole("region", { name: "The whole workspace" }));
     const picture = () => gallery.getByRole("img");
     expect(picture()).toHaveAccessibleName(/list of findings on the left/);
-    expect(gallery.getByRole("button", { name: "The review" })).toHaveAttribute("aria-pressed", "true");
+    expect(gallery.getByRole("button", { name: /^The review/ })).toHaveAttribute("aria-pressed", "true");
 
-    await userEvent.click(gallery.getByRole("button", { name: "The last step" }));
+    await userEvent.click(gallery.getByRole("button", { name: /^The last step/ }));
 
     expect(picture()).toHaveAccessibleName(/publish dialog over the workspace/);
-    expect(gallery.getByText(/the confirmation ticked/)).toBeVisible();
+    expect(gallery.getByRole("button", { name: /^The last step/ })).toHaveAttribute("aria-pressed", "true");
+    expect(gallery.getByRole("button", { name: /^The review/ })).toHaveAttribute("aria-pressed", "false");
     expect(gallery.getByRole("link")).toHaveAttribute("href", picture().getAttribute("src"));
+  });
+
+  it("says beside each choice what its screenshot shows", () => {
+    renderPage();
+    const gallery = within(screen.getByRole("region", { name: "The whole workspace" }));
+    expect(gallery.getAllByRole("button").map((choice) => choice.textContent)).toEqual(shots.map((shot) => shot.name + shot.caption));
   });
 
   it("uses the screenshots the README shows", () => {

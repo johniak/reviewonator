@@ -1,5 +1,12 @@
 import { useEffect, useRef } from "react";
+import type { SessionResult } from "../../src/server/session";
 import { useReveal } from "../useReveal";
+
+/** What the command line prints for the agent once the review is out, in the shape the application gives it. */
+export const published: SessionResult = {
+  status: "published",
+  review: { id: 99, url: "https://github.com/acme/widgets/pull/42#pullrequestreview-99", state: "CHANGES_REQUESTED" },
+};
 
 const steps: Array<{ title: string; text: string; code?: string }> = [
   {
@@ -23,7 +30,7 @@ const steps: Array<{ title: string; text: string; code?: string }> = [
   {
     title: "You confirm, and it is published as you",
     text: "Reviewonator posts the review through gh or glab and hands the agent one line with the result.",
-    code: '{"status":"published","review":{"state":"CHANGES_REQUESTED"}}',
+    code: JSON.stringify(published),
   },
 ];
 

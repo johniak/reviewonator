@@ -14,12 +14,14 @@ Bun 1.3.13 is the runtime, package manager, bundler, and compiler. There is no n
 
 ```sh
 bun install --frozen-lockfile
-bun run check            # typecheck + test + build; this is exactly what CI runs
+bun run check            # typecheck + test + build + build:site; this is exactly what CI runs
 bun run typecheck        # tsc --noEmit
 bun run test             # bun run build:web, then vitest run
 bun run test:watch       # vitest in watch mode (no web build)
 bun run build            # single-file web app + compiled binary in dist/reviewonator
 bun run dev -- https://github.com/owner/repo/pull/123 --review-file review.json [--live]
+bun run dev:site         # the page about Reviewonator (site/), served with hot reload
+bun run build:site       # the same page as static files in site-dist/
 ```
 
 Run a single test file or test name:
@@ -98,7 +100,7 @@ The left panel (`NavigationPanel`, `.navigation-panel`) has two tabs: Comments (
 
 ### Screenshots
 
-`README.md` and `docs/features.md` show four screenshots from `docs/assets`. A change to what the workspace looks like retakes them in the same change, and each must keep showing what it showed before: the same pull request, the same review, the same moment. Only the interface may differ.
+`README.md` and `docs/features.md` show four screenshots from `docs/assets`, and the page about Reviewonator (`site/sections/FullSize.tsx`) shows the same four files. A change to what the workspace looks like retakes them in the same change, and each must keep showing what it showed before: the same pull request, the same review, the same moment. Only the interface may differ.
 
 The scene is the sample pull request of the e2e fixtures with the review in `docs/assets/screenshots.review.json`:
 
@@ -115,6 +117,16 @@ The four screenshots, in this order, because the last one changes the session:
 - `reviewonator-overview.png`: S1 and S2 included, the publish dialog open, its confirmation ticked, and nothing focused.
 
 Look at each new image next to the old one before replacing it. `tests/docs` checks that the review still opens on the fixture's patch; `tests/e2e/cli.test.ts` checks that the fake `gh` gives the diff the real contents of both files, without which the diff of the scene is wrong.
+
+### The page about Reviewonator
+
+`site/` is a second Vite root (`vite.site.config.ts`, output `site-dist/`, relative base): the project's page for GitHub Pages. `.github/workflows/pages.yml` builds and deploys it on every push to `main`, which works only while the repository's Pages source is "GitHub Actions". The page is no part of the binary.
+
+The page shows the workspace with the workspace's own code. `site/styles.css` imports `web/styles.css`, and the scenes (`site/stage/scenes.tsx`) are made of the real components (`ReviewCommentCard`, `PrBriefing`, `ReviewFindingNavigation`, `ReviewingStatus`, and others) inside elements marked `data-ui`, which keep the application's type. So a change to those components or to the stylesheet changes the page: run `tests/site` and look at the page after one. The sample is the pull request of the e2e fixtures with the review in `docs/assets/screenshots.review.json` (`site/content.ts`), the scene of the screenshots.
+
+`Stage` (`site/stage/Stage.tsx`) has two layouts. On a screen at least 960px wide and 560px high the window stays in view beside six chapters, and the scene of the next chapter begins at the line where that chapter begins: `seamInsets` (`site/stage/seam.ts`) gives each scene its cut, a scroll listener writes it as a `clip-path` within the frame, only the scenes that can be seen are in the page, and only the one that has the window plays. On a smaller screen every scene stands under its chapter and plays while it is on the screen. With reduced motion every scene shows its last step. The visitor includes, rejects, and rewords the sample findings and confirms the review (`site/demo.ts`); nothing is sent anywhere, and the page says so. The page has no agent, so the scenes the visitor decides in hide "Discuss with AI".
+
+What the page quotes is held to the product by `tests/site`: the install commands are the README's, the words of the publish step are those of the real `PublishDialog` and `CompletionScreen`, and the result line is a `SessionResult`. The page links only to itself and to the project's repository, loads nothing from another server, and sets no cookies; the theme a visitor chose is kept in `localStorage`, and an inline script in `site/index.html` applies it before first paint, so keep that script in sync with `site/appearance.ts`.
 
 ### Build pipeline
 

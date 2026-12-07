@@ -11,13 +11,13 @@ export const shots = [
     name: "The review",
     picture: review,
     alt: "The Reviewonator workspace: the list of findings on the left, the diff with a finding under line 8 in the middle, the review summary on the right.",
-    caption: "The diff with the agent's findings in place. On line 8 the reviewer has asked a question of their own.",
+    caption: "The diff with the agent's findings in place, and a question of your own on line 8.",
   },
   {
     name: "A discussion",
     picture: discussion,
     alt: "A finding in the diff with its private discussion: the reviewer's question and the agent's answer under the comment.",
-    caption: "A finding with its private discussion: the question, and the answer the agent gave after reading the code again.",
+    caption: "A finding with its private discussion: your question, and the agent's answer.",
   },
   {
     name: "What others said",
@@ -36,7 +36,6 @@ export const shots = [
 /** The workspace at its real size, in the screenshots the project keeps up to date with the application. */
 export function FullSize() {
   const [chosen, setChosen] = useState(0);
-  const shot = shots[chosen];
   const section = useReveal<HTMLElement>();
 
   return (
@@ -48,20 +47,29 @@ export function FullSize() {
           file, your own questions on any line, and what others already said about the pull request.
         </p>
       </div>
-      <figure className="shot" data-reveal>
-        <a href={shot.picture} aria-label={`${shot.name}: open the screenshot at full size`}>
-          <img key={shot.picture} src={shot.picture} alt={shot.alt} width={1920} height={1080} loading="lazy" />
-        </a>
-        <figcaption>{shot.caption}</figcaption>
-      </figure>
       <div className="shot-choice" role="group" aria-label="Screenshots of the workspace" data-reveal>
-        {shots.map(({ name, picture }, index) => (
+        {shots.map(({ name, caption }, index) => (
           <button key={name} type="button" aria-pressed={index === chosen} onClick={() => setChosen(index)}>
-            <img src={picture} alt="" width={1920} height={1080} loading="lazy" />
-            <span>{name}</span>
+            <strong>{name}</strong>
+            <span>{caption}</span>
           </button>
         ))}
       </div>
+      {/* All four lie on each other, so one fades into the next and the page keeps its height. */}
+      <a className="shot" href={shots[chosen].picture} aria-label={`${shots[chosen].name}: open the screenshot at full size`} data-reveal>
+        {shots.map(({ picture, alt }, index) => (
+          <img
+            key={picture}
+            src={picture}
+            alt={index === chosen ? alt : ""}
+            aria-hidden={index !== chosen}
+            data-chosen={index === chosen ? "" : undefined}
+            width={1920}
+            height={1080}
+            loading="lazy"
+          />
+        ))}
+      </a>
     </section>
   );
 }

@@ -54,19 +54,26 @@ function Finding({ finding, review, dispatch }: { finding: ReviewComment; review
 
 /**
  * Keeps the end of a scene in view when the scene is taller than the window, as if the reviewer had scrolled
- * down to it: what a scene is about, a reply or the buttons of a finding, is at its end.
+ * down to it: what a scene is about, a reply or the buttons of a finding, is at its end. Content that replaces
+ * what was there is shown at once. With `grows`, the change is more of the same, so the scene glides down to it.
  */
-function useEndInView<T extends HTMLElement>(changes: DependencyList) {
+function useEndInView<T extends HTMLElement>(changes: DependencyList, grows = false) {
   const element = useRef<T>(null);
+  const opened = useRef(false);
   useLayoutEffect(() => {
-    const scene = element.current;
-    if (!scene) return;
-    const show = () => { scene.scrollTop = scene.scrollHeight; };
-    show();
-    const observer = new ResizeObserver(show);
+    const scene = element.current!;
+    if (grows && opened.current) scene.scrollTo({ top: scene.scrollHeight, behavior: "smooth" });
+    else scene.scrollTop = scene.scrollHeight;
+    opened.current = true;
+  }, changes);
+  // The window changes its height with the screen. It is watched once, because a new watcher reports at once
+  // and would end a glide where it began.
+  useLayoutEffect(() => {
+    const scene = element.current!;
+    const observer = new ResizeObserver(() => { scene.scrollTop = scene.scrollHeight; });
     observer.observe(scene);
     return () => observer.disconnect();
-  }, changes);
+  }, []);
   return element;
 }
 
@@ -139,7 +146,7 @@ function DiscussScene({ playback, demo, dispatch }: SceneProps) {
   const step = useLoop(conversation, playback);
   const review = shownReview(demo, 0);
   const finding = { ...worded(demo)[0], discussion: discussion.slice(0, step) };
-  const canvas = useEndInView<HTMLDivElement>([step]);
+  const canvas = useEndInView<HTMLDivElement>([step], true);
   return (
     <div className="scene-canvas" ref={canvas} inert>
       <DiffSnippet file={retry} rows={rowsEndingAt(retry, 9, 3)} under={{ 9: <Finding finding={finding} review={review} dispatch={dispatch} /> }} />

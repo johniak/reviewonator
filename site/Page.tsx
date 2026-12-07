@@ -37,7 +37,7 @@ const chapters: Chapter[] = [
           The review opens with a short note on what the pull request really does. The agent writes it from the
           ticket and the code, not from the author's description, and says where the two disagree.
         </p>
-        <p>The note is private and in your own language.</p>
+        <p>The note is private, and in the language you chose to read in.</p>
       </>
     ),
   },
@@ -50,8 +50,8 @@ const chapters: Chapter[] = [
           Findings sit under the exact lines they are about, each with a severity you can see at a glance.
         </p>
         <p>
-          The comment is written for the author, in English. The explanation under it is written for you, in your
-          language, and stays on your machine.
+          The comment is written for the author, and it is all that can be published. The explanation under it
+          is written for you, in your own language, and stays on your machine.
         </p>
       </>
     ),

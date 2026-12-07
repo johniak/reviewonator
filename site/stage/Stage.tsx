@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronUp, Pause, Play } from "lucide-react";
 import { useEffect, useReducer, useRef, useState, type Dispatch, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { decide, startingDemo, type Demo, type DemoAction } from "../demo";
 import { useMediaQuery } from "../useMediaQuery";
 import { scenes } from "./scenes";
@@ -91,7 +92,8 @@ function PinnedStage({ chapters, dark, demo, dispatch, reduced, paused, onPaused
       setOnScreen(around.bottom > 0 && around.top < window.innerHeight);
     };
     const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(place);
+      // A scene that comes into the window is put into the page within the frame, so no frame shows a gap for it.
+      if (!frame) frame = requestAnimationFrame(() => flushSync(place));
     };
     place();
     window.addEventListener("scroll", schedule, { passive: true });
@@ -103,8 +105,10 @@ function PinnedStage({ chapters, dark, demo, dispatch, reduced, paused, onPaused
     };
   }, []);
 
+  // Only the scene that has the window plays. The other one that can be seen holds what it shows: a scene that
+  // comes in has not begun, and a scene that is being covered does not start over in front of the visitor.
   const playback = (index: number): Playback =>
-    reduced ? "still" : index !== active ? "waiting" : paused || !onScreen ? "paused" : "playing";
+    reduced ? "still" : index !== active || paused || !onScreen ? "paused" : "playing";
 
   return (
     <section className="stage stage-pinned" ref={stage} aria-label="What Reviewonator does">
