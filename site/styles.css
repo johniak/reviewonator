@@ -191,7 +191,21 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
 .scene .finding-list button:nth-child(2), .scene-published > :nth-child(2) { animation-delay: 60ms; }
 .scene .finding-list button:nth-child(3), .scene-published > :nth-child(3) { animation-delay: 120ms; }
 .scene-published > :nth-child(n + 4) { animation-delay: 180ms; }
-@keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+@keyframes arrive { from { opacity: var(--arrive-from, 0); transform: translateY(var(--arrive-shift, 8px)); } }
+/* A scene that comes into the window is complete at once, or a visitor who scrolls back up would watch it fade in
+   under the line. So for its first moments a scene sets the start of the move to its end. */
+.scene { animation: settle 600ms step-end; }
+@keyframes settle { from { --arrive-from: 1; --arrive-shift: 0px; } }
+/* A thumb needs more room than a pointer. Where the visitor decides, the controls of the workspace, made for a
+   desk, are taller on a touch screen. */
+@media (pointer: coarse) {
+  .scene-live, .scene-publish { --pc-control-compact: 40px; --pc-control-default: 44px; }
+  .scene-live .selection-button { padding-inline: 16px; }
+  .scene-publish .publish-confirmation { min-height: 44px; }
+  .scene-publish .publish-confirmation input { width: 22px; height: 22px; }
+}
+/* The tick keeps its shape beside a sentence that takes two lines. */
+.scene-publish .publish-confirmation input { flex: none; }
 /* The page has no agent to talk to, so a finding the visitor decides offers no discussion. */
 .scene-live .revision-button { display: none; }
 
@@ -219,6 +233,8 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
 .scene-publish { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 14px; background: var(--pc-bg-subtle); }
 .scene-dialog, .scene-dialog .publish-content { grid-template-columns: minmax(0, 1fr); }
 .stage-pinned .event-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* On a low screen the window is low too: the three decisions keep their names and give their room to the comments. */
+@media (max-height: 720px) { .stage-pinned .event-options small { display: none; } .stage-pinned .event-options label { min-height: 0; } }
 .scene-dialog {
   position: static;
   inset: auto;
