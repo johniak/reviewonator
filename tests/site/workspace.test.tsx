@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewDocument } from "../../src/domain/review";
-import { nothingWasSent, review, script, story } from "../../site/workspace/sample";
+import { loadSample, nothingWasSent, review, script, story } from "../../site/workspace/sample";
 import { sceneNames, terminalLines } from "../../site/workspace/scenes";
 import { openWorkspace, type News, type Workspace, type WorkspaceOptions } from "../../site/workspace/workspace";
 
@@ -118,10 +118,11 @@ describe("the scenes", () => {
     expect(session().review.comments).toEqual([]);
   });
 
-  it("type the command the skill takes, and print what Reviewonator prints", () => {
-    expect(terminalLines.command).toBe(`/rr ${review.prUrl} early`);
-    expect(readFileSync("skills/rr/SKILL.md", "utf8")).toContain("invokes /rr or $rr with a GitHub pull request URL");
-    expect(readFileSync("skills/reviewonator/SKILL.md", "utf8")).toContain("Accept an optional mode word, `full` or `early`, after the pull request URL");
+  it("type /rr and the number of the pull request the window then shows, and print what Reviewonator prints", () => {
+    // A number is enough: the agent finds the pull request with that number in the repository it works in.
+    expect(terminalLines.command).toBe(`/rr ${loadSample().pullRequest.number}`);
+    expect(review.prUrl).toMatch(new RegExp(`/pull/${loadSample().pullRequest.number}$`));
+    expect(readFileSync("skills/rr/SKILL.md", "utf8")).toContain("`rr` is the short name of the `reviewonator` skill");
     // The line the command line prints when its page is open, with the address of the page after it.
     expect(readFileSync("src/cli.ts", "utf8")).toContain("`Reviewonator is ready at ${url}\\n`");
     expect(terminalLines.ready).toMatch(/^Reviewonator is ready at http:\/\/127\.0\.0\.1:\d+$/);

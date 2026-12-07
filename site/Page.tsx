@@ -49,14 +49,14 @@ const chapters: Chapter[] = [
   {
     id: "start",
     scene: "start",
-    picture: "A terminal: the reviewer types /rr and the address of a pull request, and Reviewonator opens while the AI agent is still reviewing.",
+    picture: "A terminal: the reviewer types /rr and the number of a pull request, and Reviewonator opens while the AI agent is still reviewing.",
     content: (
       <>
         <h2>It starts in your terminal</h2>
         <p>
-          Type <code>/rr</code> and the address of the pull request in Claude Code or Codex. Reviewonator opens in
-          your browser, on your own machine. In the early mode it opens at once, while the agent is still reading
-          the code.
+          Type <code>/rr</code> and the number of the pull request, or its address, in Claude Code or Codex.
+          Reviewonator opens in your browser, on your own machine. In the early mode it opens at once, while the
+          agent is still reading the code.
         </p>
         <p>It works through the GitHub or GitLab command line tool you already use, with the login you already have.</p>
       </>

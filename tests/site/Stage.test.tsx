@@ -121,7 +121,7 @@ describe("the window that stays in view on a wide screen", () => {
     const [first, second] = await frames();
 
     expect(screen.getByRole("img", { name: /a finding under the line it is about, and the reviewer's private discussion/ })).toBe(scenes()[0]);
-    expect(screen.getByRole("img", { name: /the reviewer types \/rr and the address of a pull request/ })).toBe(scenes()[1]);
+    expect(screen.getByRole("img", { name: /the reviewer types \/rr and the number of a pull request/ })).toBe(scenes()[1]);
     for (const frame of [first, second]) {
       expect(frame.element.closest("[inert]")).not.toBeNull();
       expect(frame.element).toHaveAttribute("tabindex", "-1");

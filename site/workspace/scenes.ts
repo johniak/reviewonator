@@ -1,7 +1,7 @@
 import type { ReviewDocument } from "../../src/domain/review";
 import { fileSectionId } from "../../web/components/DiffPanel";
 import { agent, answered } from "./agent";
-import { arrivingReview, emptyReview, review, script, story } from "./sample";
+import { arrivingReview, emptyReview, loadSample, review, script, story } from "./sample";
 
 /**
  * What a scene does at this moment: wait for its turn, play, hold where the visitor paused it, or show its end
@@ -51,11 +51,11 @@ export type Scene = {
 };
 
 /**
- * What the reviewer types to start a review, and what Reviewonator prints when its page is open. The mode word
- * asks for a review that opens before the agent has finished, whatever mode the reviewer set up as usual.
+ * What the reviewer types to start a review, and what Reviewonator prints when its page is open. The number of
+ * the pull request is enough: the agent finds the pull request with that number in the repository it works in.
  */
 export const terminalLines = {
-  command: `/rr ${review.prUrl} early`,
+  command: `/rr ${loadSample().pullRequest.number}`,
   ready: "Reviewonator is ready at http://127.0.0.1:49971",
 };
 
