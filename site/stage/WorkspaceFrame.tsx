@@ -16,7 +16,7 @@ type Props = {
  * Reviewonator itself in a window of the page: a frame with the workspace on the sample pull request, played as
  * a film (`site/workspace`). Its address says how the scene opens, and what changes later is told to the open
  * workspace. The scene says where its camera looks, and the frame is moved and scaled in the window to show it.
- * Nothing in the frame can be reached: whatever holds it is `inert`.
+ * Nothing in the frame can be reached: whatever holds it is `inert`, and a pane of the page lies over it (`Window`).
  */
 export function WorkspaceFrame({ scene, playback, appearance, whole = false }: Props) {
   const id = useId();

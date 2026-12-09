@@ -166,6 +166,10 @@ main pre { margin: 0; overflow-x: auto; font: var(--pc-text-code) / 22px var(--p
   font-variant-numeric: tabular-nums;
 }
 .window-scenes { position: relative; flex: 1; min-height: 0; }
+/* Over the scenes lies a pane of the page, so whoever points at the window, or puts a finger on it, has the page
+   under it. Safari on a phone asks only the document in the frame what a finger scrolls there, so the frame's
+   own `pointer-events` does not keep a finger out. */
+.window-pane { position: absolute; inset: 0; z-index: 1; }
 .scene { overflow: clip; background: var(--pc-bg-canvas); }
 .scene-film { width: 100%; height: 100%; overflow: clip; }
 /* Reviewonator itself, as a film. It is laid out at the size of a desk and shown at the size of the window, and

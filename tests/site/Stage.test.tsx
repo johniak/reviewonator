@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +25,8 @@ afterEach(() => {
 });
 
 const chapter = (heading: string) => screen.getByRole("heading", { name: heading }).closest("article")!;
+/** What lies over the scenes of a window: the last thing in it. */
+const paneOf = (around: Element) => around.querySelector<HTMLElement>(".window-scenes > .window-pane:last-child")!;
 const headings = [
   "AI review, human decision.",
   "It starts in your terminal",
@@ -131,6 +134,19 @@ describe("the window that stays in view on a wide screen", () => {
     scrollTo(1);
     await waitFor(async () => expect(await shown()).toEqual(["hero", "start", "briefing"]));
     expect(scenes().map((scene) => scene.querySelector("[inert] iframe") !== null)).toEqual([true, true, true]);
+  });
+
+  it("lays a pane of the page over the window, so a finger on it scrolls the page and nothing in the workspace", async () => {
+    renderWide();
+    await frames();
+
+    // Safari on a phone lets a finger scroll what scrolls under it in the frame, whatever the page says of the
+    // frame. So the finger has to land on the page: on a part of it that is over every scene and can be reached.
+    const pane = paneOf(document.querySelector(".stage-pinned")!);
+    expect(pane).toHaveAttribute("aria-hidden", "true");
+    expect(pane.closest("[inert]")).toBeNull();
+    expect(scenes().map((scene) => Boolean(scene.compareDocumentPosition(pane) & Node.DOCUMENT_POSITION_FOLLOWING))).toEqual([true, true]);
+    expect(readFileSync("site/styles.css", "utf8")).toMatch(/\.window-pane \{ position: absolute; inset: 0; z-index: 1; \}/);
   });
 
   it("keeps the scenes beside the one in view ready, so no workspace loads in front of the visitor", async () => {
@@ -347,6 +363,8 @@ describe("the windows under their chapters on a narrow screen", () => {
       const asked = await Promise.all(headings.map(async (heading) => (await openFrame(frameOf(heading)!)).asked));
       expect(asked.map((each) => each.get("scene"))).toEqual(sceneNames);
       expect(headings.map((heading) => frameOf(heading)!.closest("[inert]") !== null)).toEqual(headings.map(() => true));
+      // Over each window lies a pane of the page, which a finger can reach: it scrolls the page from there.
+      expect(headings.map((heading) => paneOf(chapter(heading))?.closest("[inert]"))).toEqual(headings.map(() => null));
       expect(within(chapter("Add what the AI missed")).getByRole("img")).toHaveAccessibleName(/presses the plus beside a line of the diff/);
     } finally {
       view.restore();
